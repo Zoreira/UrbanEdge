@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UrbanEdge - DFM Golfarelli</title>
+  <style>
+    :root {
+      --ink: #1f2933;
+      --muted: #5e6c7a;
+      --line: #c6d3df;
+      --page: #f6f8fb;
+      --panel: #ffffff;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+    }
+
+    header {
+      padding: 28px 36px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 19px;
+      letter-spacing: 0;
+    }
+
+    p {
+      max-width: 1080px;
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    main {
+      padding: 24px 36px 44px;
+      display: grid;
+      gap: 20px;
+    }
+
+    .note,
+    .diagram {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+
+    .note {
+      padding: 18px 20px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .sample {
+      display: inline-block;
+      width: 18px;
+      height: 18px;
+    }
+
+    .sample.fact { background: #f8fbff; border: 2px solid #111827; border-radius: 4px; }
+    .sample.dim { background: #ffffff; border: 2px solid #111827; border-radius: 50%; }
+    .sample.measure { background: #ffffff; border: 2px solid #111827; border-radius: 4px; }
+    .sample.desc { border-top: 2px dashed #718096; height: 1px; width: 30px; }
+
+    .diagram {
+      overflow: hidden;
+    }
+
+    .diagram header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .svg-wrap {
+      overflow: auto;
+      padding: 16px;
+      background: #fbfdff;
+    }
+
+    .svg-wrap img {
+      display: block;
+      width: 1800px;
+      max-width: none;
+      height: auto;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>UrbanEdge - Modelo Dimensional em Golfarelli/DFM</h1>
+    <p>Diagramas gerados como SVG controlado para manter a notacao conceptual do Dimensional Fact Model: facto central, medidas numericas, atributos dimensionais agregaveis e atributos descritivos.</p>
+  </header>
+
+  <main>
+    <section class="note">
+      <h2>Como ler</h2>
+      <div class="legend">
+        <span><i class="sample fact"></i>Facto</span>
+        <span><i class="sample measure"></i>Medida</span>
+        <span><i class="sample dim"></i>Atributo dimensional agregavel/filtravel</span>
+        <span><i class="sample desc"></i>Atributo descritivo</span>
+      </div>
+      <p>O primeiro circulo de cada dimensao e o atributo atomico usado no grao real do facto. Em Produto e Loja tende a ser um identificador operacional, como sku ou loja. Em Tempo, o atributo atomico e a data observada na tabela, como data_venda, data_stock, data_publicacao ou data_prevista. A partir dai aparecem os caminhos de agregacao e analise.</p>
+    </section>
+
+    <section class="diagram"><header><h2>FACTO_VENDAS_DIARIAS</h2></header><div class="svg-wrap"><img src="svg/fact_vendas_diarias.svg" alt="DFM FACTO_VENDAS_DIARIAS"></div></section>
+    <section class="diagram"><header><h2>FACTO_TENDENCIAS_PRODUTO</h2></header><div class="svg-wrap"><img src="svg/fact_tendencias_produto.svg" alt="DFM FACTO_TENDENCIAS_PRODUTO"></div></section>
+    <section class="diagram"><header><h2>FACTO_STOCK_DIARIO</h2></header><div class="svg-wrap"><img src="svg/fact_stock_diario.svg" alt="DFM FACTO_STOCK_DIARIO"></div></section>
+    <section class="diagram"><header><h2>FACTO_SOCIAL_PRODUTO_DIARIO</h2></header><div class="svg-wrap"><img src="svg/fact_social_produto_diario.svg" alt="DFM FACTO_SOCIAL_PRODUTO_DIARIO"></div></section>
+    <section class="diagram"><header><h2>FACTO_PREVISOES_PROCURA</h2></header><div class="svg-wrap"><img src="svg/fact_previsoes_procura.svg" alt="DFM FACTO_PREVISOES_PROCURA"></div></section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,8 @@
+graph DFM_conceptual {
+  graph [label="Fonte conceptual auxiliar. A apresentacao formal esta em ../svg.", labelloc=t];
+  node [shape=plaintext];
+  fact [label="FACTO_PREVISOES_PROCURA"];
+  fact -- "data_prevista" [label="Tempo"];
+  fact -- "sku" [label="Produto"];
+  fact -- "nome_modelo" [label="Modelo de previsao"];
+}

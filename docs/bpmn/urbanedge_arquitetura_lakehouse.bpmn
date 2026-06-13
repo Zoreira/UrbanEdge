@@ -1,0 +1,2246 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Defs_UE" targetNamespace="http://urbanedge.local" exporter="bpmn-js (https://demo.bpmn.io)" exporterVersion="18.13.2">
+  <bpmn:collaboration id="Collab_UE" name="UrbanEdge Lakehouse Analítico — lote + CDC/incremental">
+    <bpmn:participant id="Participant_UE" name="UrbanEdge Lakehouse — pipeline analítico por cadência" processRef="Proc_UE"/>
+  </bpmn:collaboration>
+  <bpmn:process id="Proc_UE" isExecutable="false">
+    <bpmn:documentation>Processo analítico UrbanEdge para deteção de tendências de aquisição. A ingestão é maioritariamente por lote/CDC, com micro-lote apenas para indicadores cujo valor depende de janelas curtas. A Gold funciona como armazém de dados lógico dentro do lakehouse.</bpmn:documentation>
+    <bpmn:laneSet id="LS_UE">
+      <bpmn:lane id="L_Audit" name="Quarentena, auditoria e reprocessamento">
+        <bpmn:flowNodeRef>T_Late</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Quar_Ml</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Quar_Dw</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_MlFlag</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Quar_Brz</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Quar_Sil</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_AuditProfile</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Classify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Human</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Reproc</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ev_Fail</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Reproc</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ev_Reproc</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Biz" name="Gold — armazém lógico, tendências e previsão">
+        <bpmn:flowNodeRef>T_Notify</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Sub_Dw</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Sub_Ml</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE_Ml_Err</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ev_End</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE_Ml_Flag</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE_Dw_Err</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Qual" name="Bronze e Silver — validação, curadoria e enriquecimento">
+        <bpmn:flowNodeRef>T_QA</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Sub_Sil</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE_QA_Err</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE_Sil_Err</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BE_Sil_Late</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Event" name="Micro-lote analítico — janelas 1–15 min">
+        <bpmn:flowNodeRef>Str_Trx</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Str_IoT</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ing_Str</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Reg_Str</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ev_StrSt</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_SFan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_SJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Str_Social</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="L_Sync" name="Lote diário/noturno — fontes de baixa cadência">
+        <bpmn:flowNodeRef>Bat_Loj</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Bat_Sec</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Bat_Ref</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ing_Bat</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Reg_Bat</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Ev_Cr</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_BFan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_BJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Bat_Clk</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Ev_Cr" name="Execução por lote diária/noturna">
+      <bpmn:documentation>Dispara cargas programadas/noturnas. O histórico inicial não pertence ao fluxo regular e deve ficar documentado como arranque executado uma vez.</bpmn:documentation>
+      <bpmn:timerEventDefinition id="Timer_Daily">
+        <bpmn:timeCycle>R/P1D</bpmn:timeCycle>
+      </bpmn:timerEventDefinition>
+      <bpmn:outgoing>FB1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:parallelGateway id="Gw_BFan">
+      <bpmn:incoming>FB1</bpmn:incoming>
+      <bpmn:outgoing>FB2</bpmn:outgoing>
+      <bpmn:outgoing>FB3</bpmn:outgoing>
+      <bpmn:outgoing>FB4</bpmn:outgoing>
+      <bpmn:outgoing>FB5</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Bat_Loj" name="Extrair dados internos do OLTP/ERP/caixas&#10;(vendas, devoluções, stock físico)">
+      <bpmn:documentation>A fonte é o OLTP/ERP/POS. A captura incremental/CDC é apenas método técnico dentro deste subprocesso, não uma fonte autónoma no BPMN.</bpmn:documentation>
+      <bpmn:incoming>FB2</bpmn:incoming>
+      <bpmn:outgoing>FB6</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Bat_Clk" name="Extrair rasto de navegação e pesquisas&#10;(lote noturno)">
+      <bpmn:incoming>FB3</bpmn:incoming>
+      <bpmn:outgoing>FB7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Bat_Sec" name="Extrair instantâneos de revenda&#10;(preço, moeda original, volume)">
+      <bpmn:documentation>Extração por lote/noturna de mercado secundário. Câmbio e clima não são modelados como fontes centrais; quando necessários, são usados como enriquecimento na Silver.</bpmn:documentation>
+      <bpmn:incoming>FB4</bpmn:incoming>
+      <bpmn:outgoing>FB8</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Bat_Ref" name="Atualizar catálogo e referenciais comerciais&#10;(produtos, lojas, canais, campanhas, calendário)">
+      <bpmn:documentation>Atualiza referenciais necessários para resolver chaves e construir dimensões: produtos, marcas, categorias, lojas, canais, campanhas/drops e calendário comercial.</bpmn:documentation>
+      <bpmn:incoming>FB5</bpmn:incoming>
+      <bpmn:outgoing>FB9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gw_BJoin">
+      <bpmn:incoming>FB6</bpmn:incoming>
+      <bpmn:incoming>FB7</bpmn:incoming>
+      <bpmn:incoming>FB8</bpmn:incoming>
+      <bpmn:incoming>FB9</bpmn:incoming>
+      <bpmn:outgoing>FB10</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Ing_Bat" name="Persistir cargas por lote em Bronze">
+      <bpmn:dataOutputAssociation id="DOA_Ing_Bat">
+        <bpmn:targetRef>St_Raw</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+      <bpmn:incoming>FB10</bpmn:incoming>
+      <bpmn:outgoing>FB10B</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Reg_Bat" name="Criar pedido de ingestão do lote">
+      <bpmn:documentation>Cria uma unidade operacional para o lote diário/noturno: origem, período, partição Bronze, contagens esperadas, estado, tentativas e ligação à linhagem. Este pedido permite validação assíncrona e reprocessamento por partição.</bpmn:documentation>
+      <bpmn:incoming>FB10B</bpmn:incoming>
+      <bpmn:outgoing>FB11</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:startEvent id="Ev_StrSt" name="Janela de micro-lote analítico&#10;1–15 min">
+      <bpmn:documentation>Janela curta usada para produzir indicadores analíticos quase em tempo real. A janela segue até à Gold incremental, sem esperar pelo processamento por lote noturno.</bpmn:documentation>
+      <bpmn:timerEventDefinition id="Timer_MB">
+        <bpmn:timeCycle>R/PT15M</bpmn:timeCycle>
+      </bpmn:timerEventDefinition>
+      <bpmn:outgoing>FS1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:parallelGateway id="Gw_SFan">
+      <bpmn:incoming>FS1</bpmn:incoming>
+      <bpmn:outgoing>FS2</bpmn:outgoing>
+      <bpmn:outgoing>FS3</bpmn:outgoing>
+      <bpmn:outgoing>FS8</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Str_Trx" name="Ingerir e-commerce transacional&#10;(encomendas, pagamento, falhas)">
+      <bpmn:documentation>Ingestão em micro-lotes de encomendas, pagamento, falhas de pagamento e stock alocado online. Cada janela atualiza métricas analíticas quase em tempo real, sem controlar a transação operacional.</bpmn:documentation>
+      <bpmn:incoming>FS2</bpmn:incoming>
+      <bpmn:outgoing>FS4</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Str_IoT" name="Ingerir sensores de loja&#10;(footfall, entradas/saídas)">
+      <bpmn:documentation>Footfall agregado por janela para análise de tráfego físico e conversão loja. Não identifica clientes individuais.</bpmn:documentation>
+      <bpmn:incoming>FS3</bpmn:incoming>
+      <bpmn:outgoing>FS5</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Str_Social" name="Captar escuta social/avaliações&#10;(menções, classificação, texto)">
+      <bpmn:documentation>Captação em micro-lotes de novos textos/menções/avaliações. A inferência de sentimento é incremental apenas sobre os novos registos da janela; reprocessamento completo ocorre apenas quando o modelo ou regras mudam.</bpmn:documentation>
+      <bpmn:incoming>FS8</bpmn:incoming>
+      <bpmn:outgoing>FS9</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gw_SJoin">
+      <bpmn:incoming>FS4</bpmn:incoming>
+      <bpmn:incoming>FS5</bpmn:incoming>
+      <bpmn:incoming>FS9</bpmn:incoming>
+      <bpmn:outgoing>FS6</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Ing_Str" name="Persistir micro-lotes em Bronze">
+      <bpmn:dataOutputAssociation id="DOA_Ing_Str">
+        <bpmn:targetRef>St_Raw</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+      <bpmn:incoming>FS6</bpmn:incoming>
+      <bpmn:outgoing>FS6B</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Reg_Str" name="Criar pedido de ingestão da janela">
+      <bpmn:documentation>Fecha a janela curta, cria o pedido de ingestão e regista a partição Bronze a validar. A janela fica independente do lote noturno, mas usa o mesmo portão de qualidade e a mesma lógica de reprocessamento.</bpmn:documentation>
+      <bpmn:incoming>FS6B</bpmn:incoming>
+      <bpmn:outgoing>FS7</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:subProcess id="T_QA" name="Validar chegada e qualidade Bronze">
+      <bpmn:documentation>Portão Bronze. Consome o pedido de ingestão, valida chegada, especificação de dados, completude, duplicados, volumes, atraso, PII e regras básicas. Não transforma semanticamente os dados.</bpmn:documentation>
+      <bpmn:startEvent id="Qual_St" name="Pedido de ingestão Bronze recebido"/>
+      <bpmn:serviceTask id="Qual_Scope" name="Bloquear partição e identificar especificação esperada"/>
+      <bpmn:serviceTask id="Qual_Baseline" name="Carregar SLA e volumes de referência"/>
+      <bpmn:parallelGateway id="Qual_Fan" name="Executar controlos de qualidade"/>
+      <bpmn:businessRuleTask id="Qual_Schema" name="Validar esquema, formato e contrato"/>
+      <bpmn:businessRuleTask id="Qual_Fresh" name="Conferir atraso, completude e janela"/>
+      <bpmn:businessRuleTask id="Qual_Key" name="Validar chaves mínimas por fonte"/>
+      <bpmn:serviceTask id="Qual_Uniq" name="Medir duplicados e idempotência"/>
+      <bpmn:serviceTask id="Qual_Vol" name="Comparar volumes com histórico"/>
+      <bpmn:serviceTask id="Qual_Drift" name="Sinalizar desvios de distribuição"/>
+      <bpmn:serviceTask id="Qual_Late" name="Identificar registos tardios"/>
+      <bpmn:businessRuleTask id="Qual_PII" name="Classificar PII e risco de privacidade"/>
+      <bpmn:businessRuleTask id="Qual_Domain" name="Aplicar regras básicas de domínio"/>
+      <bpmn:parallelGateway id="Qual_Join" name="Controlos concluídos"/>
+      <bpmn:exclusiveGateway id="Qual_Sev" name="Resultado da validação?"/>
+      <bpmn:serviceTask id="Qual_Report" name="Gerar perfil de qualidade e linhagem"/>
+      <bpmn:serviceTask id="Qual_Warn" name="Registar avisos não bloqueantes"/>
+      <bpmn:userTask id="Qual_Block" name="Enviar dados críticos para quarentena"/>
+      <bpmn:endEvent id="Qual_Err" name="Dados rejeitados">
+        <bpmn:errorEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:endEvent id="Qual_End" name="Dados aceites para Silver"/>
+      <bpmn:sequenceFlow id="FQ_1" sourceRef="Qual_St" targetRef="Qual_Scope"/>
+      <bpmn:sequenceFlow id="FQ_2" sourceRef="Qual_Scope" targetRef="Qual_Baseline"/>
+      <bpmn:sequenceFlow id="FQ_3" sourceRef="Qual_Baseline" targetRef="Qual_Fan"/>
+      <bpmn:sequenceFlow id="FQ_4" name="especificação" sourceRef="Qual_Fan" targetRef="Qual_Schema"/>
+      <bpmn:sequenceFlow id="FQ_5" name="atualidade" sourceRef="Qual_Fan" targetRef="Qual_Fresh"/>
+      <bpmn:sequenceFlow id="FQ_6" name="referências" sourceRef="Qual_Fan" targetRef="Qual_Key"/>
+      <bpmn:sequenceFlow id="FQ_7" name="idempotência" sourceRef="Qual_Fan" targetRef="Qual_Uniq"/>
+      <bpmn:sequenceFlow id="FQ_8" name="volume" sourceRef="Qual_Fan" targetRef="Qual_Vol"/>
+      <bpmn:sequenceFlow id="FQ_9" name="desvio" sourceRef="Qual_Fan" targetRef="Qual_Drift"/>
+      <bpmn:sequenceFlow id="FQ_10" name="atraso" sourceRef="Qual_Fan" targetRef="Qual_Late"/>
+      <bpmn:sequenceFlow id="FQ_11" name="RGPD" sourceRef="Qual_Fan" targetRef="Qual_PII"/>
+      <bpmn:sequenceFlow id="FQ_12" name="domínio" sourceRef="Qual_Fan" targetRef="Qual_Domain"/>
+      <bpmn:sequenceFlow id="FQ_13" sourceRef="Qual_Schema" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_14" sourceRef="Qual_Fresh" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_15" sourceRef="Qual_Key" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_16" sourceRef="Qual_Uniq" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_17" sourceRef="Qual_Vol" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_18" sourceRef="Qual_Drift" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_19" sourceRef="Qual_Late" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_20" sourceRef="Qual_PII" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_21" sourceRef="Qual_Domain" targetRef="Qual_Join"/>
+      <bpmn:sequenceFlow id="FQ_22" sourceRef="Qual_Join" targetRef="Qual_Sev"/>
+      <bpmn:sequenceFlow id="FQ_23" name="sem falhas" sourceRef="Qual_Sev" targetRef="Qual_Report"/>
+      <bpmn:sequenceFlow id="FQ_24" name="avisos" sourceRef="Qual_Sev" targetRef="Qual_Warn"/>
+      <bpmn:sequenceFlow id="FQ_25" name="crítico" sourceRef="Qual_Sev" targetRef="Qual_Block"/>
+      <bpmn:sequenceFlow id="FQ_26" sourceRef="Qual_Warn" targetRef="Qual_Report"/>
+      <bpmn:sequenceFlow id="FQ_27" sourceRef="Qual_Block" targetRef="Qual_Err"/>
+      <bpmn:sequenceFlow id="FQ_28" sourceRef="Qual_Report" targetRef="Qual_End"/>
+      <bpmn:textAnnotation id="Ann_QA_Detail">
+        <bpmn:text>#PLANO DE QUALIDADE#
+Triagem Bronze confirma se os dados chegaram como esperado. Não corrige nem enriquece; apenas mede risco e decide se a partição pode avançar para Silver.</bpmn:text>
+      </bpmn:textAnnotation>
+      <bpmn:association id="Assoc_QA_Detail" sourceRef="Ann_QA_Detail" targetRef="Qual_Fan"/>
+      <bpmn:incoming>FB11</bpmn:incoming>
+      <bpmn:incoming>FS7</bpmn:incoming>
+      <bpmn:outgoing>FP2</bpmn:outgoing>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="BE_QA_Err" name="falha de qualidade Bronze" attachedToRef="T_QA">
+      <bpmn:errorEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:subProcess id="Sub_Sil" name="Curar, normalizar e enriquecer Silver&#10;(lote ou incremental)">
+      <bpmn:documentation>Curadoria Silver em modo lote ou incremental, conforme a origem. Normaliza, aplica privacidade, resolve chaves, deduplica, enriquece e reconcilia. Clima/câmbio são chamados aqui apenas quando usados para preço, margem, revenda, tráfego ou sazonalidade.</bpmn:documentation>
+      <bpmn:startEvent id="Sil_St" name="Bronze validado disponível"/>
+      <bpmn:serviceTask id="Sil_Load" name="Ler Bronze incremental e pontos de controlo"/>
+      <bpmn:businessRuleTask id="Sil_Contract" name="Selecionar especificação ativa por fonte"/>
+      <bpmn:businessRuleTask id="Sil_Schema" name="Aplicar tipagem e evolução controlada"/>
+      <bpmn:exclusiveGateway id="Sil_ContractGW" name="Especificação compatível?"/>
+      <bpmn:serviceTask id="Sil_QuarantineSchema" name="Quarentenar incompatibilidades de esquema"/>
+      <bpmn:endEvent id="Sil_EContract" name="Especificação violada">
+        <bpmn:errorEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:businessRuleTask id="Sil_Window" name="Aplicar calendário, fuso e janela de negócio"/>
+      <bpmn:exclusiveGateway id="Sil_LateGW" name="Registos tardios relevantes?"/>
+      <bpmn:serviceTask id="Sil_LateHold" name="Isolar para reprocessamento controlado"/>
+      <bpmn:intermediateThrowEvent id="Sil_ELate" name="sinalizar dados tardios">
+        <bpmn:escalationEventDefinition/>
+      </bpmn:intermediateThrowEvent>
+      <bpmn:businessRuleTask id="Sil_Std" name="Normalizar datas, moedas, tamanhos e códigos"/>
+      <bpmn:businessRuleTask id="Sil_Privacy" name="Aplicar minimização, pseudonimização e retenção"/>
+      <bpmn:businessRuleTask id="Sil_Master" name="Resolver chaves de referência: produto, loja, cliente e canal"/>
+      <bpmn:parallelGateway id="Sil_Fan" name="Curar domínios em paralelo"/>
+      <bpmn:serviceTask id="Sil_Sales" name="Vendas, encomendas e devoluções consolidadas"/>
+      <bpmn:serviceTask id="Sil_Stock" name="Stock, reservas, movimentos e disponibilidade"/>
+      <bpmn:serviceTask id="Sil_Click" name="E-commerce/pagamento: pagamentos, falhas e funil agregado"/>
+      <bpmn:serviceTask id="Sil_Social" name="Avaliações/social: linguagem incremental, sentimento, buzz e produto"/>
+      <bpmn:serviceTask id="Sil_Market" name="Revenda: preço, moeda, câmbio usado e prémio"/>
+      <bpmn:serviceTask id="Sil_IoT" name="Footfall físico: entradas, qualidade do sensor e clima se usado"/>
+      <bpmn:serviceTask id="Sil_Ref" name="Referenciais: produto, calendário, loja e canal"/>
+      <bpmn:parallelGateway id="Sil_Join" name="Domínios curados"/>
+      <bpmn:serviceTask id="Sil_Dedup" name="Deduplicar CDC/eventos e resolver estado"/>
+      <bpmn:serviceTask id="Sil_Conform" name="Conformar Silver ao nível do registo"/>
+      <bpmn:serviceTask id="Sil_Rel" name="Publicar mapas de chaves canónicas"/>
+      <bpmn:serviceTask id="Sil_Reconc" name="Reconciliar contagens, montantes e cobertura"/>
+      <bpmn:exclusiveGateway id="Sil_ReconcGW" name="Silver certificado?"/>
+      <bpmn:serviceTask id="Sil_Warn" name="Publicar com marcas de qualidade"/>
+      <bpmn:userTask id="Sil_Repair" name="Abrir correção humana para falha crítica"/>
+      <bpmn:endEvent id="Sil_ERepair" name="Silver rejeitado">
+        <bpmn:errorEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:serviceTask id="Sil_Canon" name="Atualizar catálogo técnico e linhagem Silver"/>
+      <bpmn:endEvent id="Sil_End" name="Silver certificado disponível"/>
+      <bpmn:sequenceFlow id="FS_1" sourceRef="Sil_St" targetRef="Sil_Load"/>
+      <bpmn:sequenceFlow id="FS_2" sourceRef="Sil_Load" targetRef="Sil_Contract"/>
+      <bpmn:sequenceFlow id="FS_3" sourceRef="Sil_Contract" targetRef="Sil_Schema"/>
+      <bpmn:sequenceFlow id="FS_4" sourceRef="Sil_Schema" targetRef="Sil_ContractGW"/>
+      <bpmn:sequenceFlow id="FS_5" name="não" sourceRef="Sil_ContractGW" targetRef="Sil_QuarantineSchema"/>
+      <bpmn:sequenceFlow id="FS_6" sourceRef="Sil_QuarantineSchema" targetRef="Sil_EContract"/>
+      <bpmn:sequenceFlow id="FS_7" name="sim" sourceRef="Sil_ContractGW" targetRef="Sil_Window"/>
+      <bpmn:sequenceFlow id="FS_8" sourceRef="Sil_Window" targetRef="Sil_LateGW"/>
+      <bpmn:sequenceFlow id="FS_9" name="não" sourceRef="Sil_LateGW" targetRef="Sil_Std"/>
+      <bpmn:sequenceFlow id="FS_10" name="sim" sourceRef="Sil_LateGW" targetRef="Sil_LateHold"/>
+      <bpmn:sequenceFlow id="FS_11" sourceRef="Sil_LateHold" targetRef="Sil_ELate"/>
+      <bpmn:sequenceFlow id="FS_12" name="continuar dados válidos" sourceRef="Sil_ELate" targetRef="Sil_Std"/>
+      <bpmn:sequenceFlow id="FS_13" sourceRef="Sil_Std" targetRef="Sil_Privacy"/>
+      <bpmn:sequenceFlow id="FS_14" sourceRef="Sil_Privacy" targetRef="Sil_Master"/>
+      <bpmn:sequenceFlow id="FS_15" sourceRef="Sil_Master" targetRef="Sil_Fan"/>
+      <bpmn:sequenceFlow id="FS_16" sourceRef="Sil_Fan" targetRef="Sil_Sales"/>
+      <bpmn:sequenceFlow id="FS_17" sourceRef="Sil_Fan" targetRef="Sil_Stock"/>
+      <bpmn:sequenceFlow id="FS_18" sourceRef="Sil_Fan" targetRef="Sil_Click"/>
+      <bpmn:sequenceFlow id="FS_19" sourceRef="Sil_Fan" targetRef="Sil_Social"/>
+      <bpmn:sequenceFlow id="FS_20" sourceRef="Sil_Fan" targetRef="Sil_Market"/>
+      <bpmn:sequenceFlow id="FS_21" sourceRef="Sil_Fan" targetRef="Sil_IoT"/>
+      <bpmn:sequenceFlow id="FS_22" sourceRef="Sil_Fan" targetRef="Sil_Ref"/>
+      <bpmn:sequenceFlow id="FS_23" sourceRef="Sil_Sales" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_24" sourceRef="Sil_Stock" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_25" sourceRef="Sil_Click" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_26" sourceRef="Sil_Social" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_27" sourceRef="Sil_Market" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_28" sourceRef="Sil_IoT" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_29" sourceRef="Sil_Ref" targetRef="Sil_Join"/>
+      <bpmn:sequenceFlow id="FS_30" sourceRef="Sil_Join" targetRef="Sil_Dedup"/>
+      <bpmn:sequenceFlow id="FS_31" sourceRef="Sil_Dedup" targetRef="Sil_Conform"/>
+      <bpmn:sequenceFlow id="FS_32" sourceRef="Sil_Conform" targetRef="Sil_Rel"/>
+      <bpmn:sequenceFlow id="FS_33" sourceRef="Sil_Rel" targetRef="Sil_Reconc"/>
+      <bpmn:sequenceFlow id="FS_34" sourceRef="Sil_Reconc" targetRef="Sil_ReconcGW"/>
+      <bpmn:sequenceFlow id="FS_35" name="certificado" sourceRef="Sil_ReconcGW" targetRef="Sil_Canon"/>
+      <bpmn:sequenceFlow id="FS_36" name="avisos" sourceRef="Sil_ReconcGW" targetRef="Sil_Warn"/>
+      <bpmn:sequenceFlow id="FS_37" sourceRef="Sil_Warn" targetRef="Sil_Canon"/>
+      <bpmn:sequenceFlow id="FS_38" name="crítico" sourceRef="Sil_ReconcGW" targetRef="Sil_Repair"/>
+      <bpmn:sequenceFlow id="FS_39" sourceRef="Sil_Repair" targetRef="Sil_ERepair"/>
+      <bpmn:sequenceFlow id="FS_40" sourceRef="Sil_Canon" targetRef="Sil_End"/>
+      <bpmn:textAnnotation id="Ann_Sil_Detail">
+        <bpmn:text>#PLANO SILVER#
+Silver mantém granularidade útil, mas já padronizada e reconciliada. Trata cargas por lote, alterações OLTP e micro-lotes como entradas para especificações, tipagem, chaves, privacidade e qualidade.</bpmn:text>
+      </bpmn:textAnnotation>
+      <bpmn:association id="Assoc_Sil_Detail" sourceRef="Ann_Sil_Detail" targetRef="Sil_Reconc"/>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="BE_Sil_Err" name="falha de curadoria" attachedToRef="Sub_Sil">
+      <bpmn:errorEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="BE_Sil_Late" name="dados tardios para reprocessar" cancelActivity="false" attachedToRef="Sub_Sil">
+      <bpmn:escalationEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:subProcess id="Sub_Dw" name="Atualizar Gold dimensional&#10;(armazém lógico — lote/incremental)">
+      <bpmn:documentation>Camada Gold dimensional. Recebe cargas por lote e micro-lotes já certificados e atualiza apenas as partições/janelas afetadas. O fecho diário consolida e reconcilia globalmente o armazém lógico.</bpmn:documentation>
+      <bpmn:startEvent id="Dw_St" name="Silver certificado disponível"/>
+      <bpmn:businessRuleTask id="Dw_Scope" name="Definir processo, período, entidades e grão"/>
+      <bpmn:serviceTask id="Dw_Req" name="Mapear requisitos, matriz dimensional, grão e métricas"/>
+      <bpmn:parallelGateway id="Dw_Fan" name="Construir dimensões e factos"/>
+      <bpmn:serviceTask id="Dw_Dim" name="Dimensões conformadas/SCD: tempo, produto, loja, cliente, canal"/>
+      <bpmn:serviceTask id="Dw_FSales" name="Fact vendas: receita, unidades, margem e devoluções"/>
+      <bpmn:serviceTask id="Dw_FStock" name="Fact stock snapshot: disponibilidade, rotação e rutura"/>
+      <bpmn:serviceTask id="Dw_FDigital" name="Fact e-commerce: encomendas, pagamento, falhas, conversão"/>
+      <bpmn:serviceTask id="Dw_FMarket" name="Fact sinais externos: sentimento, buzz e prémio de revenda"/>
+      <bpmn:serviceTask id="Dw_FFoot" name="Fact footfall: entradas e conversão loja, se aplicável"/>
+      <bpmn:serviceTask id="Dw_Met" name="Fact tendência: crescimento, aceleração e risco de rutura"/>
+      <bpmn:parallelGateway id="Dw_Join" name="Factos produzidos"/>
+      <bpmn:businessRuleTask id="Dw_Chk" name="Validar grão, aditividade, chaves e agregações"/>
+      <bpmn:serviceTask id="Dw_Compare" name="Comparar KPIs com publicação anterior"/>
+      <bpmn:exclusiveGateway id="Dw_ChkGW" name="Gold íntegra?"/>
+      <bpmn:businessRuleTask id="Dw_Fix" name="Bloquear publicação e registar regra inválida"/>
+      <bpmn:endEvent id="Dw_EFix" name="Gold rejeitada">
+        <bpmn:errorEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:serviceTask id="Dw_Pub" name="Publicar Gold para BI e analítica"/>
+      <bpmn:serviceTask id="Dw_PubComp" name="Compensação: reverter publicação Gold" isForCompensation="true"/>
+      <bpmn:serviceTask id="Dw_Serve" name="Criar vistas semânticas e permissões"/>
+      <bpmn:serviceTask id="Dw_Catalog" name="Registar catálogo, linhagem e SLA"/>
+      <bpmn:boundaryEvent id="Dw_Comp" name="compensar publicação Gold" cancelActivity="false" attachedToRef="Dw_Pub">
+        <bpmn:compensateEventDefinition/>
+      </bpmn:boundaryEvent>
+      <bpmn:endEvent id="Dw_End" name="Armazém lógico / Gold pronto"/>
+      <bpmn:sequenceFlow id="FD_1" sourceRef="Dw_St" targetRef="Dw_Scope"/>
+      <bpmn:sequenceFlow id="FD_2" sourceRef="Dw_Scope" targetRef="Dw_Req"/>
+      <bpmn:sequenceFlow id="FD_3" name="DFM aprovado" sourceRef="Dw_Req" targetRef="Dw_Dim"/>
+      <bpmn:sequenceFlow id="FD_4" name="dimensões conformadas" sourceRef="Dw_Dim" targetRef="Dw_Fan"/>
+      <bpmn:sequenceFlow id="FD_5" sourceRef="Dw_Fan" targetRef="Dw_FSales"/>
+      <bpmn:sequenceFlow id="FD_6" sourceRef="Dw_Fan" targetRef="Dw_FStock"/>
+      <bpmn:sequenceFlow id="FD_7" sourceRef="Dw_Fan" targetRef="Dw_FDigital"/>
+      <bpmn:sequenceFlow id="FD_8" sourceRef="Dw_Fan" targetRef="Dw_FFoot"/>
+      <bpmn:sequenceFlow id="FD_9" sourceRef="Dw_Fan" targetRef="Dw_Met"/>
+      <bpmn:sequenceFlow id="FD_24" sourceRef="Dw_Fan" targetRef="Dw_FMarket"/>
+      <bpmn:sequenceFlow id="FD_11" sourceRef="Dw_FSales" targetRef="Dw_Join"/>
+      <bpmn:sequenceFlow id="FD_12" sourceRef="Dw_FStock" targetRef="Dw_Join"/>
+      <bpmn:sequenceFlow id="FD_13" sourceRef="Dw_FDigital" targetRef="Dw_Join"/>
+      <bpmn:sequenceFlow id="FD_14" sourceRef="Dw_FFoot" targetRef="Dw_Join"/>
+      <bpmn:sequenceFlow id="FD_15" sourceRef="Dw_Met" targetRef="Dw_Join"/>
+      <bpmn:sequenceFlow id="FD_25" sourceRef="Dw_FMarket" targetRef="Dw_Join"/>
+      <bpmn:sequenceFlow id="FD_16" sourceRef="Dw_Join" targetRef="Dw_Chk"/>
+      <bpmn:sequenceFlow id="FD_17" sourceRef="Dw_Chk" targetRef="Dw_Compare"/>
+      <bpmn:sequenceFlow id="FD_18" sourceRef="Dw_Compare" targetRef="Dw_ChkGW"/>
+      <bpmn:sequenceFlow id="FD_19" name="sim" sourceRef="Dw_ChkGW" targetRef="Dw_Pub"/>
+      <bpmn:sequenceFlow id="FD_20" name="não" sourceRef="Dw_ChkGW" targetRef="Dw_Fix"/>
+      <bpmn:sequenceFlow id="FD_21" sourceRef="Dw_Fix" targetRef="Dw_EFix"/>
+      <bpmn:sequenceFlow id="FD_22" sourceRef="Dw_Pub" targetRef="Dw_Serve"/>
+      <bpmn:sequenceFlow id="FD_26" sourceRef="Dw_Serve" targetRef="Dw_Catalog"/>
+      <bpmn:sequenceFlow id="FD_23" sourceRef="Dw_Catalog" targetRef="Dw_End"/>
+      <bpmn:association id="FD_C" associationDirection="One" sourceRef="Dw_Comp" targetRef="Dw_PubComp"/>
+      <bpmn:textAnnotation id="Ann_Dw_Detail">
+        <bpmn:text>#PLANO GOLD#
+Modelo dimensional: requisitos -&gt; grão -&gt; dimensões -&gt; factos -&gt; métricas. A Gold é o data warehouse lógico dentro do lakehouse e evita colocar dados ruidosos diretamente no BI.</bpmn:text>
+      </bpmn:textAnnotation>
+      <bpmn:association id="Assoc_Dw_Detail" sourceRef="Ann_Dw_Detail" targetRef="Dw_Req"/>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="BE_Dw_Err" name="falha na Gold" attachedToRef="Sub_Dw">
+      <bpmn:errorEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:subProcess id="Sub_Ml" name="Atualizar tendências e previsões">
+      <bpmn:documentation>Produtos analíticos derivados da Gold. As janelas de micro-lote atualizam métricas recentes de tendência; validações e reavaliações mais pesadas podem ficar para o fecho diário por lote.</bpmn:documentation>
+      <bpmn:startEvent id="Ml_St" name="Gold dimensional disponível"/>
+      <bpmn:serviceTask id="Ml_Prep" name="Preparar séries temporais por produto/loja/canal"/>
+      <bpmn:serviceTask id="Ml_Feat" name="Criar variáveis: preço, stock, sazonalidade e buzz"/>
+      <bpmn:parallelGateway id="Ml_Fan" name="Treinar e avaliar modelos"/>
+      <bpmn:serviceTask id="Ml_Demand" name="Linha de base + previsão temporal de procura"/>
+      <bpmn:serviceTask id="Ml_Stock" name="Estimar risco de rutura de stock"/>
+      <bpmn:serviceTask id="Ml_Churn" name="Calcular pontuação de tendência/atenção e anomalias"/>
+      <bpmn:serviceTask id="Ml_Reco" name="Gerar cenários de reposição/compra"/>
+      <bpmn:parallelGateway id="Ml_Join" name="Modelos avaliados"/>
+      <bpmn:serviceTask id="Ml_Back" name="Validação retrospetiva e métricas"/>
+      <bpmn:exclusiveGateway id="Ml_GW" name="Modelo supera linha de base?"/>
+      <bpmn:serviceTask id="Ml_Flag" name="Bloquear modelo e abrir revisão"/>
+      <bpmn:endEvent id="Ml_EFlag" name="Modelo sem qualidade">
+        <bpmn:escalationEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:serviceTask id="Ml_Reg" name="Registar modelo, dados e métricas"/>
+      <bpmn:serviceTask id="Ml_Score" name="Gerar previsões, intervalos e explicações"/>
+      <bpmn:serviceTask id="Ml_Monitor" name="Publicar previsões e monitorização"/>
+      <bpmn:endEvent id="Ml_End" name="Indicadores e previsões disponíveis"/>
+      <bpmn:sequenceFlow id="FM_1" sourceRef="Ml_St" targetRef="Ml_Prep"/>
+      <bpmn:sequenceFlow id="FM_2" sourceRef="Ml_Prep" targetRef="Ml_Feat"/>
+      <bpmn:sequenceFlow id="FM_3" sourceRef="Ml_Feat" targetRef="Ml_Fan"/>
+      <bpmn:sequenceFlow id="FM_4" sourceRef="Ml_Fan" targetRef="Ml_Demand"/>
+      <bpmn:sequenceFlow id="FM_5" sourceRef="Ml_Fan" targetRef="Ml_Stock"/>
+      <bpmn:sequenceFlow id="FM_6" sourceRef="Ml_Fan" targetRef="Ml_Churn"/>
+      <bpmn:sequenceFlow id="FM_7" sourceRef="Ml_Fan" targetRef="Ml_Reco"/>
+      <bpmn:sequenceFlow id="FM_8" sourceRef="Ml_Demand" targetRef="Ml_Join"/>
+      <bpmn:sequenceFlow id="FM_9" sourceRef="Ml_Stock" targetRef="Ml_Join"/>
+      <bpmn:sequenceFlow id="FM_10" sourceRef="Ml_Churn" targetRef="Ml_Join"/>
+      <bpmn:sequenceFlow id="FM_11" sourceRef="Ml_Reco" targetRef="Ml_Join"/>
+      <bpmn:sequenceFlow id="FM_12" sourceRef="Ml_Join" targetRef="Ml_Back"/>
+      <bpmn:sequenceFlow id="FM_13" sourceRef="Ml_Back" targetRef="Ml_GW"/>
+      <bpmn:sequenceFlow id="FM_14" name="sim" sourceRef="Ml_GW" targetRef="Ml_Reg"/>
+      <bpmn:sequenceFlow id="FM_15" name="não" sourceRef="Ml_GW" targetRef="Ml_Flag"/>
+      <bpmn:sequenceFlow id="FM_16" sourceRef="Ml_Flag" targetRef="Ml_EFlag"/>
+      <bpmn:sequenceFlow id="FM_17" sourceRef="Ml_Reg" targetRef="Ml_Score"/>
+      <bpmn:sequenceFlow id="FM_18" sourceRef="Ml_Score" targetRef="Ml_Monitor"/>
+      <bpmn:sequenceFlow id="FM_19" sourceRef="Ml_Monitor" targetRef="Ml_End"/>
+      <bpmn:textAnnotation id="Ann_Ml_Detail">
+        <bpmn:text>#PLANO DE PREVISÃO#
+Produtos analíticos derivados da Gold: previsão temporal, pontuação de tendência/atenção, risco de rutura e cenários de reposição. Avaliação sempre contra linha de base.</bpmn:text>
+      </bpmn:textAnnotation>
+      <bpmn:association id="Assoc_Ml_Detail" sourceRef="Ann_Ml_Detail" targetRef="Ml_Back"/>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="BE_Ml_Err" name="falha no modelo" attachedToRef="Sub_Ml">
+      <bpmn:errorEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="BE_Ml_Flag" name="modelo sem qualidade" cancelActivity="false" attachedToRef="Sub_Ml">
+      <bpmn:escalationEventDefinition/>
+    </bpmn:boundaryEvent>
+    <bpmn:sendTask id="T_Notify" name="Publicar painéis, métricas e previsões"/>
+    <bpmn:endEvent id="Ev_End" name="Indicadores analíticos atualizados"/>
+    <bpmn:serviceTask id="T_Quar_Brz" name="Quarentena Bronze: dados crus problemáticos"/>
+    <bpmn:serviceTask id="T_Quar_Sil" name="Quarentena Silver: registos inválidos"/>
+    <bpmn:serviceTask id="T_Quar_Dw" name="Quarentena Gold: bloquear publicação"/>
+    <bpmn:serviceTask id="T_Quar_Ml" name="Quarentena de modelos: congelar previsões"/>
+    <bpmn:serviceTask id="T_Late" name="Registar atraso e partição afetada"/>
+    <bpmn:serviceTask id="T_MlFlag" name="Registar modelo rejeitado e métrica falhada"/>
+    <bpmn:serviceTask id="T_AuditProfile" name="Registar evidência, linhagem e impacto"/>
+    <bpmn:businessRuleTask id="T_Classify" name="Classificar camada, severidade, SLA e responsável"/>
+    <bpmn:userTask id="T_Human" name="Confirmar causa e decidir correção"/>
+    <bpmn:exclusiveGateway id="Gw_Reproc" name="Reprocessamento necessário?"/>
+    <bpmn:subProcess id="T_Reproc" name="Reprocessar período afetado">
+      <bpmn:documentation>Reprocessamento auditável quando há dados tardios, erro de regra, alteração de especificação ou falha de qualidade. Reprocessa o período afetado mantendo linhagem.</bpmn:documentation>
+      <bpmn:startEvent id="Recalc_St" name="Anomalia confirmada"/>
+      <bpmn:userTask id="Recalc_Impact" name="Confirmar período e métricas afetadas"/>
+      <bpmn:serviceTask id="Recalc_Freeze" name="Congelar publicação publicada e abrir ticket"/>
+      <bpmn:serviceTask id="Recalc_Snap" name="Selecionar snapshot Bronze/Silver estável"/>
+      <bpmn:exclusiveGateway id="Recalc_GW" name="Tipo de recálculo?"/>
+      <bpmn:serviceTask id="Recalc_Partial" name="Reprocessar partições afetadas"/>
+      <bpmn:serviceTask id="Recalc_Full" name="Reconstruir cadeia Silver-Gold-previsões"/>
+      <bpmn:exclusiveGateway id="Recalc_Join" name="Recálculo produzido?"/>
+      <bpmn:serviceTask id="Recalc_Check" name="Testar regressão e comparar KPIs"/>
+      <bpmn:exclusiveGateway id="Recalc_OK" name="Correção válida?"/>
+      <bpmn:serviceTask id="Recalc_Publish" name="Promover dados corrigidos e atualizar catálogo"/>
+      <bpmn:serviceTask id="Recalc_Rollback" name="Manter publicação anterior e escalar"/>
+      <bpmn:endEvent id="Recalc_Fail" name="Recálculo recusado">
+        <bpmn:escalationEventDefinition/>
+      </bpmn:endEvent>
+      <bpmn:endEvent id="Recalc_End" name="Novo processamento auditado"/>
+      <bpmn:sequenceFlow id="FR_1" sourceRef="Recalc_St" targetRef="Recalc_Impact"/>
+      <bpmn:sequenceFlow id="FR_2" sourceRef="Recalc_Impact" targetRef="Recalc_Freeze"/>
+      <bpmn:sequenceFlow id="FR_3" sourceRef="Recalc_Freeze" targetRef="Recalc_Snap"/>
+      <bpmn:sequenceFlow id="FR_4" sourceRef="Recalc_Snap" targetRef="Recalc_GW"/>
+      <bpmn:sequenceFlow id="FR_5" name="parcial" sourceRef="Recalc_GW" targetRef="Recalc_Partial"/>
+      <bpmn:sequenceFlow id="FR_6" name="total" sourceRef="Recalc_GW" targetRef="Recalc_Full"/>
+      <bpmn:sequenceFlow id="FR_7" sourceRef="Recalc_Partial" targetRef="Recalc_Join"/>
+      <bpmn:sequenceFlow id="FR_8" sourceRef="Recalc_Full" targetRef="Recalc_Join"/>
+      <bpmn:sequenceFlow id="FR_9" sourceRef="Recalc_Join" targetRef="Recalc_Check"/>
+      <bpmn:sequenceFlow id="FR_10" sourceRef="Recalc_Check" targetRef="Recalc_OK"/>
+      <bpmn:sequenceFlow id="FR_11" name="sim" sourceRef="Recalc_OK" targetRef="Recalc_Publish"/>
+      <bpmn:sequenceFlow id="FR_12" name="não" sourceRef="Recalc_OK" targetRef="Recalc_Rollback"/>
+      <bpmn:sequenceFlow id="FR_13" sourceRef="Recalc_Publish" targetRef="Recalc_End"/>
+      <bpmn:sequenceFlow id="FR_14" sourceRef="Recalc_Rollback" targetRef="Recalc_Fail"/>
+      <bpmn:textAnnotation id="Ann_Reproc_Detail">
+        <bpmn:text>#REPROCESSAMENTO#
+Usado para dados tardios, falhas de qualidade, regras corrigidas ou alterações de especificação. Preserva histórico e documenta impacto nos indicadores publicados.</bpmn:text>
+      </bpmn:textAnnotation>
+      <bpmn:association id="Assoc_Reproc_Detail" sourceRef="Ann_Reproc_Detail" targetRef="Recalc_Snap"/>
+    </bpmn:subProcess>
+    <bpmn:endEvent id="Ev_Reproc" name="Correção registada"/>
+    <bpmn:endEvent id="Ev_Fail" name="Dado descartado / caso registado">
+      </bpmn:endEvent>
+    <bpmn:dataStoreReference id="St_Raw" name="Bronze Iceberg&#10;Dados brutos + histórico"/>
+    <bpmn:dataStoreReference id="St_Clean" name="Silver Iceberg&#10;Curado + enriquecido"/>
+    <bpmn:dataStoreReference id="St_Biz" name="Gold/Trino&#10;Armazém lógico"/>
+    <bpmn:dataStoreReference id="St_ML" name="Registo de modelos&#10;Previsões"/>
+    <bpmn:dataStoreReference id="St_Audit" name="Quarentena&#10;Auditoria"/>
+    <bpmn:dataObjectReference id="DO_Ingest" name="Pedido de ingestão [partição, estado, tentativas]" dataObjectRef="DataObj_Ingest"/>
+    <bpmn:dataObject id="DataObj_Ingest"/>
+    <bpmn:dataObjectReference id="DO_Contracts" name="Especificação de dados [esquema, SLA, regras]" dataObjectRef="DataObj_Contracts"/>
+    <bpmn:dataObject id="DataObj_Contracts"/>
+    <bpmn:dataObjectReference id="DO_Profile" name="Perfil de qualidade [aceite/aviso/rejeitado]" dataObjectRef="DataObj_Profile"/>
+    <bpmn:dataObject id="DataObj_Profile"/>
+    <bpmn:dataStoreReference id="St_Ref" name="Referenciais comerciais&#10;Chaves canónicas"/>
+    <bpmn:dataObjectReference id="DO_DFM" name="Modelo dimensional [factos, dimensões, grão]" dataObjectRef="DataObj_DFM"/>
+    <bpmn:dataObject id="DataObj_DFM"/>
+    <bpmn:sequenceFlow id="FB1" sourceRef="Ev_Cr" targetRef="Gw_BFan"/>
+    <bpmn:sequenceFlow id="FB2" sourceRef="Gw_BFan" targetRef="Bat_Loj"/>
+    <bpmn:sequenceFlow id="FB3" sourceRef="Gw_BFan" targetRef="Bat_Clk"/>
+    <bpmn:sequenceFlow id="FB4" sourceRef="Gw_BFan" targetRef="Bat_Sec"/>
+    <bpmn:sequenceFlow id="FB5" sourceRef="Gw_BFan" targetRef="Bat_Ref"/>
+    <bpmn:sequenceFlow id="FB6" sourceRef="Bat_Loj" targetRef="Gw_BJoin"/>
+    <bpmn:sequenceFlow id="FB7" sourceRef="Bat_Clk" targetRef="Gw_BJoin"/>
+    <bpmn:sequenceFlow id="FB8" sourceRef="Bat_Sec" targetRef="Gw_BJoin"/>
+    <bpmn:sequenceFlow id="FB9" sourceRef="Bat_Ref" targetRef="Gw_BJoin"/>
+    <bpmn:sequenceFlow id="FB10" sourceRef="Gw_BJoin" targetRef="Ing_Bat"/>
+    <bpmn:sequenceFlow id="FB10B" sourceRef="Ing_Bat" targetRef="Reg_Bat"/>
+    <bpmn:sequenceFlow id="FB11" sourceRef="Reg_Bat" targetRef="T_QA"/>
+    <bpmn:sequenceFlow id="FS1" sourceRef="Ev_StrSt" targetRef="Gw_SFan"/>
+    <bpmn:sequenceFlow id="FS2" sourceRef="Gw_SFan" targetRef="Str_Trx"/>
+    <bpmn:sequenceFlow id="FS3" sourceRef="Gw_SFan" targetRef="Str_IoT"/>
+    <bpmn:sequenceFlow id="FS8" sourceRef="Gw_SFan" targetRef="Str_Social"/>
+    <bpmn:sequenceFlow id="FS4" sourceRef="Str_Trx" targetRef="Gw_SJoin"/>
+    <bpmn:sequenceFlow id="FS5" sourceRef="Str_IoT" targetRef="Gw_SJoin"/>
+    <bpmn:sequenceFlow id="FS9" sourceRef="Str_Social" targetRef="Gw_SJoin"/>
+    <bpmn:sequenceFlow id="FS6" sourceRef="Gw_SJoin" targetRef="Ing_Str"/>
+    <bpmn:sequenceFlow id="FS6B" sourceRef="Ing_Str" targetRef="Reg_Str"/>
+    <bpmn:sequenceFlow id="FS7" sourceRef="Reg_Str" targetRef="T_QA"/>
+    <bpmn:sequenceFlow id="FP2" sourceRef="T_QA" targetRef="Sub_Sil"/>
+    <bpmn:sequenceFlow id="FP3" sourceRef="Sub_Sil" targetRef="Sub_Dw"/>
+    <bpmn:sequenceFlow id="FP4" sourceRef="Sub_Dw" targetRef="Sub_Ml"/>
+    <bpmn:sequenceFlow id="FP5" sourceRef="Sub_Ml" targetRef="T_Notify"/>
+    <bpmn:sequenceFlow id="FP6" sourceRef="T_Notify" targetRef="Ev_End"/>
+    <bpmn:sequenceFlow id="FE_QA" sourceRef="BE_QA_Err" targetRef="T_Quar_Brz"/>
+    <bpmn:sequenceFlow id="FE_Sil" sourceRef="BE_Sil_Err" targetRef="T_Quar_Sil"/>
+    <bpmn:sequenceFlow id="FE_Late" sourceRef="BE_Sil_Late" targetRef="T_Late"/>
+    <bpmn:sequenceFlow id="FE_Dw" sourceRef="BE_Dw_Err" targetRef="T_Quar_Dw"/>
+    <bpmn:sequenceFlow id="FE_Ml" sourceRef="BE_Ml_Err" targetRef="T_Quar_Ml"/>
+    <bpmn:sequenceFlow id="FE_MlF" sourceRef="BE_Ml_Flag" targetRef="T_MlFlag"/>
+    <bpmn:sequenceFlow id="FA2" sourceRef="T_Quar_Brz" targetRef="T_AuditProfile"/>
+    <bpmn:sequenceFlow id="FA3" sourceRef="T_Quar_Sil" targetRef="T_AuditProfile"/>
+    <bpmn:sequenceFlow id="FA4" sourceRef="T_Quar_Dw" targetRef="T_AuditProfile"/>
+    <bpmn:sequenceFlow id="FA5" sourceRef="T_Quar_Ml" targetRef="T_AuditProfile"/>
+    <bpmn:sequenceFlow id="FA6" sourceRef="T_Late" targetRef="T_AuditProfile"/>
+    <bpmn:sequenceFlow id="FA7" sourceRef="T_MlFlag" targetRef="T_AuditProfile"/>
+    <bpmn:sequenceFlow id="FA8" sourceRef="T_AuditProfile" targetRef="T_Classify"/>
+    <bpmn:sequenceFlow id="FA9" sourceRef="T_Classify" targetRef="T_Human"/>
+    <bpmn:sequenceFlow id="FA10" sourceRef="T_Human" targetRef="Gw_Reproc"/>
+    <bpmn:sequenceFlow id="FA11" name="sim" sourceRef="Gw_Reproc" targetRef="T_Reproc"/>
+    <bpmn:sequenceFlow id="FA12" name="não reprocessar / descartar" sourceRef="Gw_Reproc" targetRef="Ev_Fail"/>
+    <bpmn:sequenceFlow id="FA13" sourceRef="T_Reproc" targetRef="Ev_Reproc"/>
+    <bpmn:association id="A_ST3" sourceRef="Sub_Sil" targetRef="St_Clean"/>
+    <bpmn:association id="A_ST4" sourceRef="Sub_Dw" targetRef="St_Biz"/>
+    <bpmn:association id="A_ST5" sourceRef="Sub_Ml" targetRef="St_ML"/>
+    <bpmn:association id="A_ST6" sourceRef="T_AuditProfile" targetRef="St_Audit"/>
+    <bpmn:association id="A_ST1" sourceRef="Ing_Str" targetRef="St_Raw"/>
+    <bpmn:association id="A_ST2" sourceRef="Ing_Bat" targetRef="St_Raw"/>
+    <bpmn:association id="A_ING_Q3" sourceRef="DO_Ingest" targetRef="T_QA"/>
+    <bpmn:association id="A_DO_Contracts" sourceRef="DO_Contracts" targetRef="T_QA"/>
+    <bpmn:association id="A_DO_Profile" sourceRef="T_QA" targetRef="DO_Profile"/>
+    <bpmn:association id="A_REF_Silver" sourceRef="St_Ref" targetRef="Sub_Sil"/>
+    <bpmn:association id="A_DO_DFM" sourceRef="DO_DFM" targetRef="Sub_Dw"/>
+    <bpmn:textAnnotation id="Ann_Bronze">
+      <bpmn:text>#BRONZE / INGESTÃO# Preserva dados brutos e histórico; cada lote/janela gera pedido de ingestão.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:textAnnotation id="Ann_Indep">
+      <bpmn:text>#CADÊNCIA# Lote e micro-lote são independentes; só partições aprovadas avançam para Silver.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:textAnnotation id="Ann_QA">
+      <bpmn:text>#BRONZE-GATE# Valida chegada, esquema, atraso, completude, duplicados, volumes, chaves mínimas e PII.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:textAnnotation id="Ann_Silver">
+      <bpmn:text>#SILVER / CURADORIA# Normaliza, protege dados pessoais, resolve chaves e reconcilia fontes.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:textAnnotation id="Ann_Gold">
+      <bpmn:text>#GOLD / DW LÓGICO# Modelo dimensional certificado: factos, dimensões, métricas e vistas semânticas.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:textAnnotation id="Ann_ML">
+      <bpmn:text>#PREVISÃO# Usa Gold certificado para tendência, previsão e risco de rutura; compara com linha de base.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:textAnnotation id="Ann_Audit">
+      <bpmn:text>#EXCEÇÕES# Quarentena regista evidência, impacto, responsável e decisão de reprocessamento.</bpmn:text>
+    </bpmn:textAnnotation>
+    <bpmn:association id="Assoc_Ann_Bronze" sourceRef="Ann_Bronze" targetRef="St_Raw"/>
+    <bpmn:association id="Assoc_Ann_Indep" sourceRef="Ann_Indep" targetRef="Reg_Str"/>
+    <bpmn:association id="Assoc_Ann_QA" sourceRef="Ann_QA" targetRef="T_QA"/>
+    <bpmn:association id="Assoc_Ann_Silver" sourceRef="Ann_Silver" targetRef="Sub_Sil"/>
+    <bpmn:association id="Assoc_Ann_Gold" sourceRef="Ann_Gold" targetRef="Sub_Dw"/>
+    <bpmn:association id="Assoc_Ann_ML" sourceRef="Ann_ML" targetRef="Sub_Ml"/>
+    <bpmn:association id="Assoc_Ann_Audit" sourceRef="Ann_Audit" targetRef="T_AuditProfile"/>
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diag_UE" name="UrbanEdge - Pipeline Lakehouse Concetual">
+    <bpmndi:BPMNPlane id="Plane_UE" bpmnElement="Collab_UE">
+      <bpmndi:BPMNShape id="Participant_UE_di" bpmnElement="Participant_UE" isHorizontal="true">
+        <dc:Bounds x="120" y="50" width="4600" height="1450"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="L_Sync_di" bpmnElement="L_Sync" isHorizontal="true">
+        <dc:Bounds x="160" y="50" width="4520" height="300"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="L_Event_di" bpmnElement="L_Event" isHorizontal="true">
+        <dc:Bounds x="160" y="350" width="4520" height="230"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="L_Qual_di" bpmnElement="L_Qual" isHorizontal="true">
+        <dc:Bounds x="160" y="580" width="4520" height="270"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="L_Biz_di" bpmnElement="L_Biz" isHorizontal="true">
+        <dc:Bounds x="160" y="850" width="4520" height="260"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="L_Audit_di" bpmnElement="L_Audit" isHorizontal="true">
+        <dc:Bounds x="160" y="1110" width="4520" height="390"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ev_Cr_di" bpmnElement="Ev_Cr">
+        <dc:Bounds x="230" y="177" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="210" y="108" width="76" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_BFan_di" bpmnElement="Gw_BFan">
+        <dc:Bounds x="350" y="170" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Bat_Loj_di" bpmnElement="Bat_Loj">
+        <dc:Bounds x="510" y="65" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Bat_Sec_di" bpmnElement="Bat_Sec">
+        <dc:Bounds x="510" y="185" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Bat_Ref_di" bpmnElement="Bat_Ref">
+        <dc:Bounds x="510" y="245" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_BJoin_di" bpmnElement="Gw_BJoin">
+        <dc:Bounds x="820" y="170" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ing_Bat_di" bpmnElement="Ing_Bat">
+        <dc:Bounds x="950" y="170" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Reg_Bat_di" bpmnElement="Reg_Bat">
+        <dc:Bounds x="1230" y="170" width="170" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ev_StrSt_di" bpmnElement="Ev_StrSt">
+        <dc:Bounds x="230" y="442" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="205" y="478" width="86" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_SFan_di" bpmnElement="Gw_SFan">
+        <dc:Bounds x="350" y="435" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Str_Trx_di" bpmnElement="Str_Trx">
+        <dc:Bounds x="510" y="385" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Str_IoT_di" bpmnElement="Str_IoT">
+        <dc:Bounds x="510" y="455" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_SJoin_di" bpmnElement="Gw_SJoin">
+        <dc:Bounds x="820" y="435" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ing_Str_di" bpmnElement="Ing_Str">
+        <dc:Bounds x="950" y="455" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Reg_Str_di" bpmnElement="Reg_Str">
+        <dc:Bounds x="1230" y="455" width="170" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_QA_di" bpmnElement="T_QA" isExpanded="false">
+        <dc:Bounds x="1430" y="660" width="230" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sub_Sil_di" bpmnElement="Sub_Sil" isExpanded="false">
+        <dc:Bounds x="1780" y="660" width="230" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sub_Dw_di" bpmnElement="Sub_Dw" isExpanded="false">
+        <dc:Bounds x="2130" y="920" width="230" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sub_Ml_di" bpmnElement="Sub_Ml" isExpanded="false">
+        <dc:Bounds x="2530" y="920" width="230" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Notify_di" bpmnElement="T_Notify">
+        <dc:Bounds x="2920" y="935" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ev_End_di" bpmnElement="Ev_End">
+        <dc:Bounds x="3190" y="942" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="3182" y="978" width="52" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Quar_Brz_di" bpmnElement="T_Quar_Brz">
+        <dc:Bounds x="1420" y="1130" width="200" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Quar_Sil_di" bpmnElement="T_Quar_Sil">
+        <dc:Bounds x="1660" y="1130" width="200" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Quar_Dw_di" bpmnElement="T_Quar_Dw">
+        <dc:Bounds x="2140" y="1130" width="200" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Quar_Ml_di" bpmnElement="T_Quar_Ml">
+        <dc:Bounds x="2380" y="1130" width="200" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Late_di" bpmnElement="T_Late">
+        <dc:Bounds x="1900" y="1130" width="200" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_MlFlag_di" bpmnElement="T_MlFlag">
+        <dc:Bounds x="2620" y="1130" width="200" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_AuditProfile_di" bpmnElement="T_AuditProfile">
+        <dc:Bounds x="2900" y="1260" width="240" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Classify_di" bpmnElement="T_Classify">
+        <dc:Bounds x="3160" y="1260" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Human_di" bpmnElement="T_Human">
+        <dc:Bounds x="3420" y="1260" width="220" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gw_Reproc_di" bpmnElement="Gw_Reproc" isMarkerVisible="true">
+        <dc:Bounds x="3680" y="1260" width="50" height="50"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="3670" y="1234" width="69" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="T_Reproc_di" bpmnElement="T_Reproc" isExpanded="false">
+        <dc:Bounds x="3780" y="1245" width="220" height="80"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ev_Reproc_di" bpmnElement="Ev_Reproc">
+        <dc:Bounds x="4040" y="1267" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="4035" y="1303" width="46" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ev_Fail_di" bpmnElement="Ev_Fail">
+        <dc:Bounds x="4040" y="1380" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="4020" y="1416" width="77" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="St_Raw_di" bpmnElement="St_Raw">
+        <dc:Bounds x="820" y="250" width="120" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="845" y="310" width="71" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DO_Ingest_di" bpmnElement="DO_Ingest">
+        <dc:Bounds x="1665" y="610" width="46" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1625" y="670" width="115" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="St_Clean_di" bpmnElement="St_Clean">
+        <dc:Bounds x="1805" y="750" width="120" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1830" y="810" width="71" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="St_Biz_di" bpmnElement="St_Biz">
+        <dc:Bounds x="2185" y="1010" width="120" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2217" y="1070" width="57" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="St_ML_di" bpmnElement="St_ML">
+        <dc:Bounds x="2585" y="1010" width="120" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2606" y="1070" width="78" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="St_Audit_di" bpmnElement="St_Audit">
+        <dc:Bounds x="2910" y="1360" width="120" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2936" y="1420" width="68" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DO_Contracts_di" bpmnElement="DO_Contracts">
+        <dc:Bounds x="1695" y="755" width="46" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1648" y="815" width="120" height="35"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DO_Profile_di" bpmnElement="DO_Profile">
+        <dc:Bounds x="1565" y="755" width="46" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1535" y="815" width="105" height="35"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="St_Ref_di" bpmnElement="St_Ref">
+        <dc:Bounds x="2090" y="750" width="120" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2100" y="810" width="100" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DO_DFM_di" bpmnElement="DO_DFM">
+        <dc:Bounds x="2015" y="1005" width="46" height="60"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1975" y="1067" width="130" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_Bronze_di" bpmnElement="Ann_Bronze">
+        <dc:Bounds x="980" y="245" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_Indep_di" bpmnElement="Ann_Indep">
+        <dc:Bounds x="1120" y="520" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_QA_di" bpmnElement="Ann_QA">
+        <dc:Bounds x="1450" y="585" width="210" height="65"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_Silver_di" bpmnElement="Ann_Silver">
+        <dc:Bounds x="1745" y="585" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_Gold_di" bpmnElement="Ann_Gold">
+        <dc:Bounds x="2130" y="855" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_ML_di" bpmnElement="Ann_ML">
+        <dc:Bounds x="2820" y="855" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_Audit_di" bpmnElement="Ann_Audit">
+        <dc:Bounds x="3370" y="1360" width="300" height="60"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BE_Ml_Flag_di" bpmnElement="BE_Ml_Flag">
+        <dc:Bounds x="2742" y="982" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2785" y="1018" width="90" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BE_Ml_Err_di" bpmnElement="BE_Ml_Err">
+        <dc:Bounds x="2512" y="982" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2471" y="1018" width="58" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BE_Dw_Err_di" bpmnElement="BE_Dw_Err">
+        <dc:Bounds x="2324" y="982" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2290" y="1018" width="62" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BE_Sil_Late_di" bpmnElement="BE_Sil_Late">
+        <dc:Bounds x="1992" y="722" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2033" y="700" width="84" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BE_Sil_Err_di" bpmnElement="BE_Sil_Err">
+        <dc:Bounds x="1762" y="722" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1685" y="758" width="81" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BE_QA_Err_di" bpmnElement="BE_QA_Err">
+        <dc:Bounds x="1472" y="722" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1445" y="758" width="90" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="FP2_di" bpmnElement="FP2">
+        <di:waypoint x="1660" y="700"/>
+        <di:waypoint x="1780" y="700"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FP3_di" bpmnElement="FP3">
+        <di:waypoint x="2010" y="700"/>
+        <di:waypoint x="2070" y="700"/>
+        <di:waypoint x="2070" y="960"/>
+        <di:waypoint x="2130" y="960"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FP4_di" bpmnElement="FP4">
+        <di:waypoint x="2360" y="960"/>
+        <di:waypoint x="2530" y="960"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FP5_di" bpmnElement="FP5">
+        <di:waypoint x="2760" y="960"/>
+        <di:waypoint x="2920" y="960"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FP6_di" bpmnElement="FP6">
+        <di:waypoint x="3150" y="960"/>
+        <di:waypoint x="3190" y="960"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FE_QA_di" bpmnElement="FE_QA">
+        <di:waypoint x="1490" y="758"/>
+        <di:waypoint x="1350" y="758"/>
+        <di:waypoint x="1350" y="1130"/>
+        <di:waypoint x="1420" y="1130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FE_Sil_di" bpmnElement="FE_Sil">
+        <di:waypoint x="1780" y="758"/>
+        <di:waypoint x="1760" y="758"/>
+        <di:waypoint x="1760" y="1130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FE_Late_di" bpmnElement="FE_Late">
+        <di:waypoint x="2010" y="758"/>
+        <di:waypoint x="2010" y="1130"/>
+        <di:waypoint x="2000" y="1130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FE_Dw_di" bpmnElement="FE_Dw">
+        <di:waypoint x="2342" y="1018"/>
+        <di:waypoint x="2342" y="1110"/>
+        <di:waypoint x="2240" y="1110"/>
+        <di:waypoint x="2240" y="1130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FE_Ml_di" bpmnElement="FE_Ml">
+        <di:waypoint x="2530" y="1018"/>
+        <di:waypoint x="2530" y="1110"/>
+        <di:waypoint x="2480" y="1110"/>
+        <di:waypoint x="2480" y="1130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FE_MlF_di" bpmnElement="FE_MlF">
+        <di:waypoint x="2760" y="1018"/>
+        <di:waypoint x="2760" y="1130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA2_di" bpmnElement="FA2">
+        <di:waypoint x="1520" y="1180"/>
+        <di:waypoint x="1520" y="1230"/>
+        <di:waypoint x="3020" y="1230"/>
+        <di:waypoint x="3020" y="1260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA3_di" bpmnElement="FA3">
+        <di:waypoint x="1760" y="1180"/>
+        <di:waypoint x="1760" y="1230"/>
+        <di:waypoint x="3020" y="1230"/>
+        <di:waypoint x="3020" y="1260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA4_di" bpmnElement="FA4">
+        <di:waypoint x="2240" y="1180"/>
+        <di:waypoint x="2240" y="1230"/>
+        <di:waypoint x="3020" y="1230"/>
+        <di:waypoint x="3020" y="1260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA5_di" bpmnElement="FA5">
+        <di:waypoint x="2480" y="1180"/>
+        <di:waypoint x="2480" y="1230"/>
+        <di:waypoint x="3020" y="1230"/>
+        <di:waypoint x="3020" y="1260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA6_di" bpmnElement="FA6">
+        <di:waypoint x="2000" y="1180"/>
+        <di:waypoint x="2000" y="1230"/>
+        <di:waypoint x="3020" y="1230"/>
+        <di:waypoint x="3020" y="1260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA7_di" bpmnElement="FA7">
+        <di:waypoint x="2720" y="1180"/>
+        <di:waypoint x="2720" y="1230"/>
+        <di:waypoint x="3020" y="1230"/>
+        <di:waypoint x="3020" y="1260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA8_di" bpmnElement="FA8">
+        <di:waypoint x="3140" y="1285"/>
+        <di:waypoint x="3160" y="1285"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA9_di" bpmnElement="FA9">
+        <di:waypoint x="3390" y="1285"/>
+        <di:waypoint x="3420" y="1285"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA10_di" bpmnElement="FA10">
+        <di:waypoint x="3640" y="1285"/>
+        <di:waypoint x="3680" y="1285"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA11_di" bpmnElement="FA11">
+        <di:waypoint x="3730" y="1285"/>
+        <di:waypoint x="3780" y="1285"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="3751" y="1268" width="18" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA12_di" bpmnElement="FA12">
+        <di:waypoint x="3705" y="1310"/>
+        <di:waypoint x="3705" y="1398"/>
+        <di:waypoint x="4040" y="1398"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="3711" y="1330" width="19" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FA13_di" bpmnElement="FA13">
+        <di:waypoint x="4000" y="1285"/>
+        <di:waypoint x="4040" y="1285"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ST3_di" bpmnElement="A_ST3">
+        <di:waypoint x="1875" y="740"/>
+        <di:waypoint x="1875" y="750"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ST4_di" bpmnElement="A_ST4">
+        <di:waypoint x="2245" y="1000"/>
+        <di:waypoint x="2245" y="1010"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ST5_di" bpmnElement="A_ST5">
+        <di:waypoint x="2645" y="1000"/>
+        <di:waypoint x="2645" y="1010"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ST6_di" bpmnElement="A_ST6">
+        <di:waypoint x="3020" y="1310"/>
+        <di:waypoint x="3020" y="1360"/>
+        <di:waypoint x="2970" y="1360"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ST1_di" bpmnElement="A_ST1">
+        <di:waypoint x="975" y="410"/>
+        <di:waypoint x="940" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ST2_di" bpmnElement="A_ST2">
+        <di:waypoint x="975" y="215"/>
+        <di:waypoint x="940" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_ING_Q3_di" bpmnElement="A_ING_Q3">
+        <di:waypoint x="1665" y="640"/>
+        <di:waypoint x="1660" y="690"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_DO_Contracts_di" bpmnElement="A_DO_Contracts">
+        <di:waypoint x="1695" y="785"/>
+        <di:waypoint x="1660" y="720"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_DO_Profile_di" bpmnElement="A_DO_Profile">
+        <di:waypoint x="1545" y="740"/>
+        <di:waypoint x="1588" y="755"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_REF_Silver_di" bpmnElement="A_REF_Silver">
+        <di:waypoint x="2090" y="780"/>
+        <di:waypoint x="2090" y="650"/>
+        <di:waypoint x="2010" y="650"/>
+        <di:waypoint x="2010" y="660"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="A_DO_DFM_di" bpmnElement="A_DO_DFM">
+        <di:waypoint x="2061" y="1035"/>
+        <di:waypoint x="2130" y="980"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_Bronze_di" bpmnElement="Assoc_Ann_Bronze">
+        <di:waypoint x="980" y="275"/>
+        <di:waypoint x="940" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_Indep_di" bpmnElement="Assoc_Ann_Indep">
+        <di:waypoint x="1315" y="520"/>
+        <di:waypoint x="1315" y="505"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_QA_di" bpmnElement="Assoc_Ann_QA">
+        <di:waypoint x="1555" y="650"/>
+        <di:waypoint x="1555" y="660"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_Silver_di" bpmnElement="Assoc_Ann_Silver">
+        <di:waypoint x="1875" y="640"/>
+        <di:waypoint x="1875" y="660"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_Gold_di" bpmnElement="Assoc_Ann_Gold">
+        <di:waypoint x="2245" y="910"/>
+        <di:waypoint x="2245" y="920"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_ML_di" bpmnElement="Assoc_Ann_ML">
+        <di:waypoint x="2820" y="890"/>
+        <di:waypoint x="2670" y="920"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Assoc_Ann_Audit_di" bpmnElement="Assoc_Ann_Audit">
+        <di:waypoint x="3370" y="1390"/>
+        <di:waypoint x="3140" y="1310"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Bat_Clk_di" bpmnElement="Bat_Clk">
+        <dc:Bounds x="510" y="125" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Str_Social_di" bpmnElement="Str_Social">
+        <dc:Bounds x="510" y="525" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="FB1_di" bpmnElement="FB1">
+        <di:waypoint x="266" y="195"/>
+        <di:waypoint x="350" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB2_di" bpmnElement="FB2">
+        <di:waypoint x="400" y="195"/>
+        <di:waypoint x="455" y="195"/>
+        <di:waypoint x="455" y="90"/>
+        <di:waypoint x="510" y="90"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB3_di" bpmnElement="FB3">
+        <di:waypoint x="400" y="195"/>
+        <di:waypoint x="455" y="195"/>
+        <di:waypoint x="455" y="150"/>
+        <di:waypoint x="510" y="150"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB4_di" bpmnElement="FB4">
+        <di:waypoint x="400" y="195"/>
+        <di:waypoint x="455" y="195"/>
+        <di:waypoint x="455" y="210"/>
+        <di:waypoint x="510" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB5_di" bpmnElement="FB5">
+        <di:waypoint x="400" y="195"/>
+        <di:waypoint x="455" y="195"/>
+        <di:waypoint x="455" y="270"/>
+        <di:waypoint x="510" y="270"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB6_di" bpmnElement="FB6">
+        <di:waypoint x="760" y="90"/>
+        <di:waypoint x="790" y="90"/>
+        <di:waypoint x="790" y="195"/>
+        <di:waypoint x="820" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB7_di" bpmnElement="FB7">
+        <di:waypoint x="760" y="150"/>
+        <di:waypoint x="790" y="150"/>
+        <di:waypoint x="790" y="195"/>
+        <di:waypoint x="820" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB8_di" bpmnElement="FB8">
+        <di:waypoint x="760" y="210"/>
+        <di:waypoint x="790" y="210"/>
+        <di:waypoint x="790" y="195"/>
+        <di:waypoint x="820" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB9_di" bpmnElement="FB9">
+        <di:waypoint x="760" y="270"/>
+        <di:waypoint x="790" y="270"/>
+        <di:waypoint x="790" y="195"/>
+        <di:waypoint x="820" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB10_di" bpmnElement="FB10">
+        <di:waypoint x="870" y="195"/>
+        <di:waypoint x="950" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB10B_di" bpmnElement="FB10B">
+        <di:waypoint x="1180" y="195"/>
+        <di:waypoint x="1230" y="195"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FB11_di" bpmnElement="FB11">
+        <di:waypoint x="1400" y="195"/>
+        <di:waypoint x="1415" y="195"/>
+        <di:waypoint x="1415" y="685"/>
+        <di:waypoint x="1430" y="685"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS1_di" bpmnElement="FS1">
+        <di:waypoint x="266" y="460"/>
+        <di:waypoint x="350" y="460"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS2_di" bpmnElement="FS2">
+        <di:waypoint x="400" y="460"/>
+        <di:waypoint x="455" y="460"/>
+        <di:waypoint x="455" y="410"/>
+        <di:waypoint x="510" y="410"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS3_di" bpmnElement="FS3">
+        <di:waypoint x="400" y="460"/>
+        <di:waypoint x="455" y="460"/>
+        <di:waypoint x="455" y="480"/>
+        <di:waypoint x="510" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS8_di" bpmnElement="FS8">
+        <di:waypoint x="400" y="460"/>
+        <di:waypoint x="455" y="460"/>
+        <di:waypoint x="455" y="550"/>
+        <di:waypoint x="510" y="550"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS4_di" bpmnElement="FS4">
+        <di:waypoint x="760" y="410"/>
+        <di:waypoint x="790" y="410"/>
+        <di:waypoint x="790" y="460"/>
+        <di:waypoint x="820" y="460"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS5_di" bpmnElement="FS5">
+        <di:waypoint x="760" y="480"/>
+        <di:waypoint x="790" y="480"/>
+        <di:waypoint x="790" y="460"/>
+        <di:waypoint x="820" y="460"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS9_di" bpmnElement="FS9">
+        <di:waypoint x="760" y="550"/>
+        <di:waypoint x="790" y="550"/>
+        <di:waypoint x="790" y="460"/>
+        <di:waypoint x="820" y="460"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS6_di" bpmnElement="FS6">
+        <di:waypoint x="870" y="460"/>
+        <di:waypoint x="910" y="460"/>
+        <di:waypoint x="910" y="480"/>
+        <di:waypoint x="950" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS6B_di" bpmnElement="FS6B">
+        <di:waypoint x="1180" y="480"/>
+        <di:waypoint x="1230" y="480"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS7_di" bpmnElement="FS7">
+        <di:waypoint x="1400" y="480"/>
+        <di:waypoint x="1415" y="480"/>
+        <di:waypoint x="1415" y="715"/>
+        <di:waypoint x="1430" y="715"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diag_T_QA" name="Detalhe: Avaliar qualidade e risco dos dados">
+    <bpmndi:BPMNPlane id="Plane_T_QA" bpmnElement="T_QA">
+      <bpmndi:BPMNShape id="Qual_Scope_di" bpmnElement="Qual_Scope">
+        <dc:Bounds x="150" y="255" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Baseline_di" bpmnElement="Qual_Baseline">
+        <dc:Bounds x="430" y="255" width="240" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Fan_di" bpmnElement="Qual_Fan">
+        <dc:Bounds x="720" y="255" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Schema_di" bpmnElement="Qual_Schema">
+        <dc:Bounds x="840" y="25" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Fresh_di" bpmnElement="Qual_Fresh">
+        <dc:Bounds x="840" y="95" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Key_di" bpmnElement="Qual_Key">
+        <dc:Bounds x="840" y="165" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Uniq_di" bpmnElement="Qual_Uniq">
+        <dc:Bounds x="840" y="235" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Vol_di" bpmnElement="Qual_Vol">
+        <dc:Bounds x="840" y="305" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Drift_di" bpmnElement="Qual_Drift">
+        <dc:Bounds x="840" y="375" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Late_di" bpmnElement="Qual_Late">
+        <dc:Bounds x="840" y="445" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_PII_di" bpmnElement="Qual_PII">
+        <dc:Bounds x="840" y="515" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Domain_di" bpmnElement="Qual_Domain">
+        <dc:Bounds x="840" y="585" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Join_di" bpmnElement="Qual_Join">
+        <dc:Bounds x="1160" y="255" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Sev_di" bpmnElement="Qual_Sev" isMarkerVisible="true">
+        <dc:Bounds x="1300" y="258" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Report_di" bpmnElement="Qual_Report">
+        <dc:Bounds x="1440" y="160" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Block_di" bpmnElement="Qual_Block">
+        <dc:Bounds x="1440" y="400" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_End_di" bpmnElement="Qual_End">
+        <dc:Bounds x="1792" y="167" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1769" y="203" width="83" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Err_di" bpmnElement="Qual_Err">
+        <dc:Bounds x="1792" y="407" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1769" y="443" width="82" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_Warn_di" bpmnElement="Qual_Warn">
+        <dc:Bounds x="1455" y="258" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Qual_St_di" bpmnElement="Qual_St">
+        <dc:Bounds x="50" y="265" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="30" y="315" width="75" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Assoc_QA_Detail_di" bpmnElement="Assoc_QA_Detail">
+        <di:waypoint x="606" y="380"/>
+        <di:waypoint x="732" y="292"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_1_di" bpmnElement="FQ_1">
+        <di:waypoint x="86" y="280"/>
+        <di:waypoint x="150" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_2_di" bpmnElement="FQ_2">
+        <di:waypoint x="380" y="280"/>
+        <di:waypoint x="430" y="280"/>
+        <di:waypoint x="430" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_3_di" bpmnElement="FQ_3">
+        <di:waypoint x="670" y="280"/>
+        <di:waypoint x="720" y="280"/>
+        <di:waypoint x="720" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_4_di" bpmnElement="FQ_4">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="50"/>
+        <di:waypoint x="840" y="50"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_5_di" bpmnElement="FQ_5">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="120"/>
+        <di:waypoint x="840" y="120"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_6_di" bpmnElement="FQ_6">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="190"/>
+        <di:waypoint x="840" y="190"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_7_di" bpmnElement="FQ_7">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="260"/>
+        <di:waypoint x="840" y="260"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_8_di" bpmnElement="FQ_8">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="330"/>
+        <di:waypoint x="840" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_9_di" bpmnElement="FQ_9">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="400"/>
+        <di:waypoint x="840" y="400"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_10_di" bpmnElement="FQ_10">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="470"/>
+        <di:waypoint x="840" y="470"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_11_di" bpmnElement="FQ_11">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="540"/>
+        <di:waypoint x="840" y="540"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_12_di" bpmnElement="FQ_12">
+        <di:waypoint x="770" y="280"/>
+        <di:waypoint x="795" y="280"/>
+        <di:waypoint x="795" y="610"/>
+        <di:waypoint x="840" y="610"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_13_di" bpmnElement="FQ_13">
+        <di:waypoint x="1100" y="50"/>
+        <di:waypoint x="1135" y="50"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_14_di" bpmnElement="FQ_14">
+        <di:waypoint x="1100" y="120"/>
+        <di:waypoint x="1135" y="120"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_15_di" bpmnElement="FQ_15">
+        <di:waypoint x="1100" y="190"/>
+        <di:waypoint x="1135" y="190"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_16_di" bpmnElement="FQ_16">
+        <di:waypoint x="1100" y="260"/>
+        <di:waypoint x="1135" y="260"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_17_di" bpmnElement="FQ_17">
+        <di:waypoint x="1100" y="330"/>
+        <di:waypoint x="1135" y="330"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_18_di" bpmnElement="FQ_18">
+        <di:waypoint x="1100" y="400"/>
+        <di:waypoint x="1135" y="400"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_19_di" bpmnElement="FQ_19">
+        <di:waypoint x="1100" y="470"/>
+        <di:waypoint x="1135" y="470"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_20_di" bpmnElement="FQ_20">
+        <di:waypoint x="1100" y="540"/>
+        <di:waypoint x="1135" y="540"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_21_di" bpmnElement="FQ_21">
+        <di:waypoint x="1100" y="610"/>
+        <di:waypoint x="1135" y="610"/>
+        <di:waypoint x="1135" y="280"/>
+        <di:waypoint x="1160" y="280"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_22_di" bpmnElement="FQ_22">
+        <di:waypoint x="1207" y="283"/>
+        <di:waypoint x="1300" y="283"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_23_di" bpmnElement="FQ_23">
+        <di:waypoint x="1350" y="283"/>
+        <di:waypoint x="1395" y="283"/>
+        <di:waypoint x="1395" y="185"/>
+        <di:waypoint x="1440" y="185"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1368" y="163" width="54" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_24_di" bpmnElement="FQ_24">
+        <di:waypoint x="1350" y="283"/>
+        <di:waypoint x="1455" y="283"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1404" y="260" width="32" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_25_di" bpmnElement="FQ_25">
+        <di:waypoint x="1350" y="283"/>
+        <di:waypoint x="1395" y="283"/>
+        <di:waypoint x="1395" y="425"/>
+        <di:waypoint x="1440" y="425"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1395" y="435" width="30" height="14"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_26_di" bpmnElement="FQ_26">
+        <di:waypoint x="1640" y="258"/>
+        <di:waypoint x="1640" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_27_di" bpmnElement="FQ_27">
+        <di:waypoint x="1690" y="425"/>
+        <di:waypoint x="1792" y="425"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FQ_28_di" bpmnElement="FQ_28">
+        <di:waypoint x="1690" y="185"/>
+        <di:waypoint x="1792" y="185"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Ann_QA_Detail_di" bpmnElement="Ann_QA_Detail">
+        <dc:Bounds x="340" y="380" width="430" height="78"/>
+      </bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diag_Sub_Sil" name="Detalhe: Curar e conformar dados Silver">
+    <bpmndi:BPMNPlane id="Plane_Sub_Sil" bpmnElement="Sub_Sil">
+      <bpmndi:BPMNShape id="Sil_St_di" bpmnElement="Sil_St">
+        <dc:Bounds x="50" y="252" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Load_di" bpmnElement="Sil_Load">
+        <dc:Bounds x="130" y="235" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Contract_di" bpmnElement="Sil_Contract">
+        <dc:Bounds x="430" y="235" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Schema_di" bpmnElement="Sil_Schema">
+        <dc:Bounds x="750" y="235" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_ContractGW_di" bpmnElement="Sil_ContractGW" isMarkerVisible="true">
+        <dc:Bounds x="1070" y="238" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_QuarantineSchema_di" bpmnElement="Sil_QuarantineSchema">
+        <dc:Bounds x="1160" y="390" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_EContract_di" bpmnElement="Sil_EContract">
+        <dc:Bounds x="1490" y="400" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Window_di" bpmnElement="Sil_Window">
+        <dc:Bounds x="1160" y="235" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_LateGW_di" bpmnElement="Sil_LateGW" isMarkerVisible="true">
+        <dc:Bounds x="1480" y="238" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_LateHold_di" bpmnElement="Sil_LateHold">
+        <dc:Bounds x="1560" y="390" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_ELate_di" bpmnElement="Sil_ELate">
+        <dc:Bounds x="1875" y="400" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Std_di" bpmnElement="Sil_Std">
+        <dc:Bounds x="1560" y="235" width="280" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Privacy_di" bpmnElement="Sil_Privacy">
+        <dc:Bounds x="1870" y="235" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Master_di" bpmnElement="Sil_Master">
+        <dc:Bounds x="2210" y="235" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Fan_di" bpmnElement="Sil_Fan">
+        <dc:Bounds x="2550" y="238" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Sales_di" bpmnElement="Sil_Sales">
+        <dc:Bounds x="2660" y="25" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Stock_di" bpmnElement="Sil_Stock">
+        <dc:Bounds x="2660" y="95" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Click_di" bpmnElement="Sil_Click">
+        <dc:Bounds x="2660" y="165" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Social_di" bpmnElement="Sil_Social">
+        <dc:Bounds x="2660" y="235" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Market_di" bpmnElement="Sil_Market">
+        <dc:Bounds x="2660" y="305" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_IoT_di" bpmnElement="Sil_IoT">
+        <dc:Bounds x="2660" y="375" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Ref_di" bpmnElement="Sil_Ref">
+        <dc:Bounds x="2660" y="445" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Join_di" bpmnElement="Sil_Join">
+        <dc:Bounds x="3010" y="238" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Dedup_di" bpmnElement="Sil_Dedup">
+        <dc:Bounds x="3120" y="160" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Conform_di" bpmnElement="Sil_Conform">
+        <dc:Bounds x="3460" y="160" width="310" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Rel_di" bpmnElement="Sil_Rel">
+        <dc:Bounds x="3810" y="160" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Reconc_di" bpmnElement="Sil_Reconc">
+        <dc:Bounds x="4150" y="160" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_ReconcGW_di" bpmnElement="Sil_ReconcGW" isMarkerVisible="true">
+        <dc:Bounds x="4490" y="163" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Warn_di" bpmnElement="Sil_Warn">
+        <dc:Bounds x="4590" y="35" width="310" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Canon_di" bpmnElement="Sil_Canon">
+        <dc:Bounds x="4590" y="160" width="330" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_End_di" bpmnElement="Sil_End">
+        <dc:Bounds x="4960" y="170" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_Repair_di" bpmnElement="Sil_Repair">
+        <dc:Bounds x="4590" y="305" width="300" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Sil_ERepair_di" bpmnElement="Sil_ERepair">
+        <dc:Bounds x="4960" y="312" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ann_Sil_Detail_di" bpmnElement="Ann_Sil_Detail">
+        <dc:Bounds x="3320" y="360" width="720" height="78"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Assoc_Sil_Detail_di" bpmnElement="Assoc_Sil_Detail">
+        <di:waypoint x="4040" y="390"/>
+        <di:waypoint x="4300" y="215"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_1_di" bpmnElement="FS_1">
+        <di:waypoint x="86" y="270"/>
+        <di:waypoint x="130" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_2_di" bpmnElement="FS_2">
+        <di:waypoint x="390" y="263"/>
+        <di:waypoint x="430" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_3_di" bpmnElement="FS_3">
+        <di:waypoint x="710" y="263"/>
+        <di:waypoint x="750" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_4_di" bpmnElement="FS_4">
+        <di:waypoint x="1030" y="263"/>
+        <di:waypoint x="1070" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_5_di" bpmnElement="FS_5">
+        <di:waypoint x="1095" y="288"/>
+        <di:waypoint x="1095" y="418"/>
+        <di:waypoint x="1160" y="418"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_6_di" bpmnElement="FS_6">
+        <di:waypoint x="1440" y="418"/>
+        <di:waypoint x="1490" y="418"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_7_di" bpmnElement="FS_7">
+        <di:waypoint x="1120" y="263"/>
+        <di:waypoint x="1160" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_8_di" bpmnElement="FS_8">
+        <di:waypoint x="1440" y="263"/>
+        <di:waypoint x="1480" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_9_di" bpmnElement="FS_9">
+        <di:waypoint x="1530" y="263"/>
+        <di:waypoint x="1560" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_10_di" bpmnElement="FS_10">
+        <di:waypoint x="1505" y="288"/>
+        <di:waypoint x="1535" y="288"/>
+        <di:waypoint x="1535" y="418"/>
+        <di:waypoint x="1560" y="418"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_11_di" bpmnElement="FS_11">
+        <di:waypoint x="1840" y="418"/>
+        <di:waypoint x="1875" y="418"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_12_di" bpmnElement="FS_12">
+        <di:waypoint x="1893" y="400"/>
+        <di:waypoint x="1893" y="340"/>
+        <di:waypoint x="1700" y="340"/>
+        <di:waypoint x="1700" y="290"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_13_di" bpmnElement="FS_13">
+        <di:waypoint x="1840" y="263"/>
+        <di:waypoint x="1870" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_14_di" bpmnElement="FS_14">
+        <di:waypoint x="2170" y="263"/>
+        <di:waypoint x="2210" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_15_di" bpmnElement="FS_15">
+        <di:waypoint x="2510" y="263"/>
+        <di:waypoint x="2550" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_16_di" bpmnElement="FS_16">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2630" y="263"/>
+        <di:waypoint x="2630" y="53"/>
+        <di:waypoint x="2660" y="53"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_17_di" bpmnElement="FS_17">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2630" y="263"/>
+        <di:waypoint x="2630" y="123"/>
+        <di:waypoint x="2660" y="123"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_18_di" bpmnElement="FS_18">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2630" y="263"/>
+        <di:waypoint x="2630" y="193"/>
+        <di:waypoint x="2660" y="193"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_19_di" bpmnElement="FS_19">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2660" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_20_di" bpmnElement="FS_20">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2630" y="263"/>
+        <di:waypoint x="2630" y="333"/>
+        <di:waypoint x="2660" y="333"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_21_di" bpmnElement="FS_21">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2630" y="263"/>
+        <di:waypoint x="2630" y="403"/>
+        <di:waypoint x="2660" y="403"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_22_di" bpmnElement="FS_22">
+        <di:waypoint x="2600" y="263"/>
+        <di:waypoint x="2630" y="263"/>
+        <di:waypoint x="2630" y="473"/>
+        <di:waypoint x="2660" y="473"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_23_di" bpmnElement="FS_23">
+        <di:waypoint x="2960" y="53"/>
+        <di:waypoint x="2985" y="53"/>
+        <di:waypoint x="2985" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_24_di" bpmnElement="FS_24">
+        <di:waypoint x="2960" y="123"/>
+        <di:waypoint x="2985" y="123"/>
+        <di:waypoint x="2985" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_25_di" bpmnElement="FS_25">
+        <di:waypoint x="2960" y="193"/>
+        <di:waypoint x="2985" y="193"/>
+        <di:waypoint x="2985" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_26_di" bpmnElement="FS_26">
+        <di:waypoint x="2960" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_27_di" bpmnElement="FS_27">
+        <di:waypoint x="2960" y="333"/>
+        <di:waypoint x="2985" y="333"/>
+        <di:waypoint x="2985" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_28_di" bpmnElement="FS_28">
+        <di:waypoint x="2960" y="403"/>
+        <di:waypoint x="2985" y="403"/>
+        <di:waypoint x="2985" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_29_di" bpmnElement="FS_29">
+        <di:waypoint x="2960" y="473"/>
+        <di:waypoint x="2985" y="473"/>
+        <di:waypoint x="2985" y="263"/>
+        <di:waypoint x="3010" y="263"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_30_di" bpmnElement="FS_30">
+        <di:waypoint x="3060" y="263"/>
+        <di:waypoint x="3085" y="263"/>
+        <di:waypoint x="3085" y="188"/>
+        <di:waypoint x="3120" y="188"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_31_di" bpmnElement="FS_31">
+        <di:waypoint x="3420" y="188"/>
+        <di:waypoint x="3460" y="188"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_32_di" bpmnElement="FS_32">
+        <di:waypoint x="3770" y="188"/>
+        <di:waypoint x="3810" y="188"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_33_di" bpmnElement="FS_33">
+        <di:waypoint x="4110" y="188"/>
+        <di:waypoint x="4150" y="188"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_34_di" bpmnElement="FS_34">
+        <di:waypoint x="4450" y="188"/>
+        <di:waypoint x="4490" y="188"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_35_di" bpmnElement="FS_35">
+        <di:waypoint x="4540" y="188"/>
+        <di:waypoint x="4590" y="188"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_36_di" bpmnElement="FS_36">
+        <di:waypoint x="4515" y="163"/>
+        <di:waypoint x="4515" y="63"/>
+        <di:waypoint x="4590" y="63"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_37_di" bpmnElement="FS_37">
+        <di:waypoint x="4745" y="90"/>
+        <di:waypoint x="4745" y="160"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_38_di" bpmnElement="FS_38">
+        <di:waypoint x="4515" y="213"/>
+        <di:waypoint x="4515" y="333"/>
+        <di:waypoint x="4590" y="333"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_39_di" bpmnElement="FS_39">
+        <di:waypoint x="4890" y="333"/>
+        <di:waypoint x="4960" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FS_40_di" bpmnElement="FS_40">
+        <di:waypoint x="4920" y="188"/>
+        <di:waypoint x="4960" y="188"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diag_Sub_Dw" name="Detalhe: Construir modelo multidimensional">
+    <bpmndi:BPMNPlane id="Plane_Sub_Dw" bpmnElement="Sub_Dw">
+      <bpmndi:BPMNShape id="Dw_St_di" bpmnElement="Dw_St">
+        <dc:Bounds x="50" y="240" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Scope_di" bpmnElement="Dw_Scope">
+        <dc:Bounds x="140" y="215" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Req_di" bpmnElement="Dw_Req">
+        <dc:Bounds x="450" y="215" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Fan_di" bpmnElement="Dw_Fan">
+        <dc:Bounds x="760" y="215" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Dim_di" bpmnElement="Dw_Dim">
+        <dc:Bounds x="880" y="25" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_FSales_di" bpmnElement="Dw_FSales">
+        <dc:Bounds x="880" y="105" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_FStock_di" bpmnElement="Dw_FStock">
+        <dc:Bounds x="880" y="185" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_FDigital_di" bpmnElement="Dw_FDigital">
+        <dc:Bounds x="880" y="265" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_FMarket_di" bpmnElement="Dw_FMarket">
+        <dc:Bounds x="880" y="505" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_FFoot_di" bpmnElement="Dw_FFoot">
+        <dc:Bounds x="880" y="345" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Met_di" bpmnElement="Dw_Met">
+        <dc:Bounds x="880" y="425" width="260" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Join_di" bpmnElement="Dw_Join">
+        <dc:Bounds x="1200" y="215" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Chk_di" bpmnElement="Dw_Chk">
+        <dc:Bounds x="1320" y="190" width="250" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Compare_di" bpmnElement="Dw_Compare">
+        <dc:Bounds x="1620" y="190" width="250" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_ChkGW_di" bpmnElement="Dw_ChkGW" isMarkerVisible="true">
+        <dc:Bounds x="1920" y="193" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Fix_di" bpmnElement="Dw_Fix">
+        <dc:Bounds x="2030" y="320" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_EFix_di" bpmnElement="Dw_EFix">
+        <dc:Bounds x="2310" y="327" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Pub_di" bpmnElement="Dw_Pub">
+        <dc:Bounds x="2030" y="175" width="240" height="60"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Serve_di" bpmnElement="Dw_Serve">
+        <dc:Bounds x="2320" y="175" width="240" height="60"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_Catalog_di" bpmnElement="Dw_Catalog">
+        <dc:Bounds x="2610" y="175" width="250" height="60"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_End_di" bpmnElement="Dw_End">
+        <dc:Bounds x="2920" y="187" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Dw_PubComp_di" bpmnElement="Dw_PubComp">
+        <dc:Bounds x="2025" y="30" width="240" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Assoc_Dw_Detail_di" bpmnElement="Assoc_Dw_Detail">
+        <di:waypoint x="580" y="158"/>
+        <di:waypoint x="580" y="215"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Dw_Comp_di" bpmnElement="Dw_Comp">
+        <dc:Bounds x="2252" y="217" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2243" y="253" width="55" height="27"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="FD_1_di" bpmnElement="FD_1">
+        <di:waypoint x="86" y="258"/>
+        <di:waypoint x="121" y="258"/>
+        <di:waypoint x="121" y="240"/>
+        <di:waypoint x="140" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_2_di" bpmnElement="FD_2">
+        <di:waypoint x="400" y="240"/>
+        <di:waypoint x="450" y="240"/>
+        <di:waypoint x="450" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_3_di" bpmnElement="FD_3">
+        <di:waypoint x="710" y="240"/>
+        <di:waypoint x="730" y="240"/>
+        <di:waypoint x="730" y="52"/>
+        <di:waypoint x="835" y="52"/>
+        <di:waypoint x="880" y="52"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_4_di" bpmnElement="FD_4">
+        <di:waypoint x="1140" y="52"/>
+        <di:waypoint x="1175" y="52"/>
+        <di:waypoint x="1175" y="100"/>
+        <di:waypoint x="785" y="100"/>
+        <di:waypoint x="785" y="215"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_5_di" bpmnElement="FD_5">
+        <di:waypoint x="810" y="240"/>
+        <di:waypoint x="835" y="240"/>
+        <di:waypoint x="835" y="132"/>
+        <di:waypoint x="880" y="132"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_6_di" bpmnElement="FD_6">
+        <di:waypoint x="810" y="240"/>
+        <di:waypoint x="835" y="240"/>
+        <di:waypoint x="835" y="212"/>
+        <di:waypoint x="880" y="212"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_7_di" bpmnElement="FD_7">
+        <di:waypoint x="810" y="240"/>
+        <di:waypoint x="835" y="240"/>
+        <di:waypoint x="835" y="292"/>
+        <di:waypoint x="880" y="292"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_8_di" bpmnElement="FD_8">
+        <di:waypoint x="810" y="240"/>
+        <di:waypoint x="835" y="240"/>
+        <di:waypoint x="835" y="372"/>
+        <di:waypoint x="880" y="372"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_9_di" bpmnElement="FD_9">
+        <di:waypoint x="810" y="240"/>
+        <di:waypoint x="835" y="240"/>
+        <di:waypoint x="835" y="452"/>
+        <di:waypoint x="880" y="452"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_24_di" bpmnElement="FD_24">
+        <di:waypoint x="810" y="240"/>
+        <di:waypoint x="835" y="240"/>
+        <di:waypoint x="835" y="532"/>
+        <di:waypoint x="880" y="532"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_11_di" bpmnElement="FD_11">
+        <di:waypoint x="1140" y="132"/>
+        <di:waypoint x="1175" y="132"/>
+        <di:waypoint x="1175" y="240"/>
+        <di:waypoint x="1200" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_12_di" bpmnElement="FD_12">
+        <di:waypoint x="1140" y="212"/>
+        <di:waypoint x="1175" y="212"/>
+        <di:waypoint x="1175" y="240"/>
+        <di:waypoint x="1200" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_13_di" bpmnElement="FD_13">
+        <di:waypoint x="1140" y="292"/>
+        <di:waypoint x="1175" y="292"/>
+        <di:waypoint x="1175" y="240"/>
+        <di:waypoint x="1200" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_14_di" bpmnElement="FD_14">
+        <di:waypoint x="1140" y="372"/>
+        <di:waypoint x="1175" y="372"/>
+        <di:waypoint x="1175" y="240"/>
+        <di:waypoint x="1200" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_15_di" bpmnElement="FD_15">
+        <di:waypoint x="1140" y="452"/>
+        <di:waypoint x="1175" y="452"/>
+        <di:waypoint x="1175" y="240"/>
+        <di:waypoint x="1200" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_25_di" bpmnElement="FD_25">
+        <di:waypoint x="1140" y="532"/>
+        <di:waypoint x="1175" y="532"/>
+        <di:waypoint x="1175" y="240"/>
+        <di:waypoint x="1200" y="240"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_16_di" bpmnElement="FD_16">
+        <di:waypoint x="1250" y="240"/>
+        <di:waypoint x="1275" y="240"/>
+        <di:waypoint x="1275" y="218"/>
+        <di:waypoint x="1320" y="218"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_17_di" bpmnElement="FD_17">
+        <di:waypoint x="1570" y="218"/>
+        <di:waypoint x="1620" y="218"/>
+        <di:waypoint x="1620" y="218"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_18_di" bpmnElement="FD_18">
+        <di:waypoint x="1870" y="218"/>
+        <di:waypoint x="1920" y="218"/>
+        <di:waypoint x="1920" y="218"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_19_di" bpmnElement="FD_19">
+        <di:waypoint x="1970" y="218"/>
+        <di:waypoint x="2005" y="218"/>
+        <di:waypoint x="2005" y="205"/>
+        <di:waypoint x="2030" y="205"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_20_di" bpmnElement="FD_20">
+        <di:waypoint x="1970" y="218"/>
+        <di:waypoint x="2005" y="218"/>
+        <di:waypoint x="2005" y="345"/>
+        <di:waypoint x="2030" y="345"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_21_di" bpmnElement="FD_21">
+        <di:waypoint x="2260" y="345"/>
+        <di:waypoint x="2310" y="345"/>
+        <di:waypoint x="2310" y="345"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_22_di" bpmnElement="FD_22">
+        <di:waypoint x="2270" y="205"/>
+        <di:waypoint x="2320" y="205"/>
+        <di:waypoint x="2320" y="205"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_26_di" bpmnElement="FD_26">
+        <di:waypoint x="2560" y="205"/>
+        <di:waypoint x="2610" y="205"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_23_di" bpmnElement="FD_23">
+        <di:waypoint x="2860" y="205"/>
+        <di:waypoint x="2920" y="205"/>
+        <di:waypoint x="2920" y="205"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FD_C_di" bpmnElement="FD_C">
+        <di:waypoint x="2270" y="217"/>
+        <di:waypoint x="2270" y="105"/>
+        <di:waypoint x="2145" y="80"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Ann_Dw_Detail_di" bpmnElement="Ann_Dw_Detail">
+        <dc:Bounds x="160" y="80" width="520" height="78"/>
+      </bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diag_Sub_Ml" name="Detalhe: Gerar previsão e modelos">
+    <bpmndi:BPMNPlane id="Plane_Sub_Ml" bpmnElement="Sub_Ml">
+      <bpmndi:BPMNShape id="Ml_Prep_di" bpmnElement="Ml_Prep">
+        <dc:Bounds x="140" y="195" width="260" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Feat_di" bpmnElement="Ml_Feat">
+        <dc:Bounds x="450" y="195" width="320" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Fan_di" bpmnElement="Ml_Fan">
+        <dc:Bounds x="820" y="195" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Demand_di" bpmnElement="Ml_Demand">
+        <dc:Bounds x="940" y="40" width="240" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Stock_di" bpmnElement="Ml_Stock">
+        <dc:Bounds x="940" y="120" width="240" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Churn_di" bpmnElement="Ml_Churn">
+        <dc:Bounds x="940" y="200" width="240" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Reco_di" bpmnElement="Ml_Reco">
+        <dc:Bounds x="940" y="280" width="240" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Join_di" bpmnElement="Ml_Join">
+        <dc:Bounds x="1240" y="195" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Back_di" bpmnElement="Ml_Back">
+        <dc:Bounds x="1360" y="170" width="240" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_GW_di" bpmnElement="Ml_GW" isMarkerVisible="true">
+        <dc:Bounds x="1660" y="173" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Flag_di" bpmnElement="Ml_Flag">
+        <dc:Bounds x="1760" y="305" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_EFlag_di" bpmnElement="Ml_EFlag">
+        <dc:Bounds x="2050" y="312" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Reg_di" bpmnElement="Ml_Reg">
+        <dc:Bounds x="1760" y="145" width="250" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Score_di" bpmnElement="Ml_Score">
+        <dc:Bounds x="2050" y="145" width="250" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_Monitor_di" bpmnElement="Ml_Monitor">
+        <dc:Bounds x="2350" y="145" width="250" height="55"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_End_di" bpmnElement="Ml_End">
+        <dc:Bounds x="2650" y="162" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Ml_St_di" bpmnElement="Ml_St">
+        <dc:Bounds x="50" y="202" width="36" height="36"/>
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="39" y="238" width="59" height="40"/>
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Assoc_Ml_Detail_di" bpmnElement="Assoc_Ml_Detail">
+        <di:waypoint x="1501" y="310"/>
+        <di:waypoint x="1473" y="225"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_1_di" bpmnElement="FM_1">
+        <di:waypoint x="86" y="220"/>
+        <di:waypoint x="140" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_2_di" bpmnElement="FM_2">
+        <di:waypoint x="400" y="220"/>
+        <di:waypoint x="450" y="220"/>
+        <di:waypoint x="450" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_3_di" bpmnElement="FM_3">
+        <di:waypoint x="770" y="220"/>
+        <di:waypoint x="820" y="220"/>
+        <di:waypoint x="820" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_4_di" bpmnElement="FM_4">
+        <di:waypoint x="870" y="220"/>
+        <di:waypoint x="895" y="220"/>
+        <di:waypoint x="895" y="68"/>
+        <di:waypoint x="940" y="68"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_5_di" bpmnElement="FM_5">
+        <di:waypoint x="870" y="220"/>
+        <di:waypoint x="895" y="220"/>
+        <di:waypoint x="895" y="148"/>
+        <di:waypoint x="940" y="148"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_6_di" bpmnElement="FM_6">
+        <di:waypoint x="870" y="220"/>
+        <di:waypoint x="940" y="220"/>
+        <di:waypoint x="940" y="228"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_7_di" bpmnElement="FM_7">
+        <di:waypoint x="870" y="220"/>
+        <di:waypoint x="895" y="220"/>
+        <di:waypoint x="895" y="308"/>
+        <di:waypoint x="940" y="308"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_8_di" bpmnElement="FM_8">
+        <di:waypoint x="1180" y="68"/>
+        <di:waypoint x="1215" y="68"/>
+        <di:waypoint x="1215" y="220"/>
+        <di:waypoint x="1240" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_9_di" bpmnElement="FM_9">
+        <di:waypoint x="1180" y="148"/>
+        <di:waypoint x="1215" y="148"/>
+        <di:waypoint x="1215" y="220"/>
+        <di:waypoint x="1240" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_10_di" bpmnElement="FM_10">
+        <di:waypoint x="1180" y="228"/>
+        <di:waypoint x="1205" y="228"/>
+        <di:waypoint x="1205" y="220"/>
+        <di:waypoint x="1240" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_11_di" bpmnElement="FM_11">
+        <di:waypoint x="1180" y="308"/>
+        <di:waypoint x="1215" y="308"/>
+        <di:waypoint x="1215" y="220"/>
+        <di:waypoint x="1240" y="220"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_12_di" bpmnElement="FM_12">
+        <di:waypoint x="1290" y="220"/>
+        <di:waypoint x="1315" y="220"/>
+        <di:waypoint x="1315" y="198"/>
+        <di:waypoint x="1360" y="198"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_13_di" bpmnElement="FM_13">
+        <di:waypoint x="1600" y="198"/>
+        <di:waypoint x="1660" y="198"/>
+        <di:waypoint x="1660" y="198"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_14_di" bpmnElement="FM_14">
+        <di:waypoint x="1710" y="198"/>
+        <di:waypoint x="1745" y="198"/>
+        <di:waypoint x="1745" y="172"/>
+        <di:waypoint x="1760" y="172"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_15_di" bpmnElement="FM_15">
+        <di:waypoint x="1710" y="198"/>
+        <di:waypoint x="1745" y="198"/>
+        <di:waypoint x="1745" y="330"/>
+        <di:waypoint x="1760" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_16_di" bpmnElement="FM_16">
+        <di:waypoint x="2010" y="330"/>
+        <di:waypoint x="2050" y="330"/>
+        <di:waypoint x="2050" y="330"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_17_di" bpmnElement="FM_17">
+        <di:waypoint x="2010" y="172"/>
+        <di:waypoint x="2050" y="172"/>
+        <di:waypoint x="2050" y="172"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_18_di" bpmnElement="FM_18">
+        <di:waypoint x="2300" y="172"/>
+        <di:waypoint x="2350" y="172"/>
+        <di:waypoint x="2350" y="172"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FM_19_di" bpmnElement="FM_19">
+        <di:waypoint x="2600" y="172"/>
+        <di:waypoint x="2650" y="172"/>
+        <di:waypoint x="2650" y="180"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Ann_Ml_Detail_di" bpmnElement="Ann_Ml_Detail">
+        <dc:Bounds x="1210" y="380" width="560" height="78"/>
+      </bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diag_T_Reproc" name="Detalhe: Recalcular período afetado">
+    <bpmndi:BPMNPlane id="Plane_T_Reproc" bpmnElement="T_Reproc">
+      <bpmndi:BPMNShape id="Recalc_St_di" bpmnElement="Recalc_St">
+        <dc:Bounds x="50" y="210" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Impact_di" bpmnElement="Recalc_Impact">
+        <dc:Bounds x="150" y="185" width="280" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Freeze_di" bpmnElement="Recalc_Freeze">
+        <dc:Bounds x="480" y="185" width="250" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Snap_di" bpmnElement="Recalc_Snap">
+        <dc:Bounds x="780" y="185" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_GW_di" bpmnElement="Recalc_GW" isMarkerVisible="true">
+        <dc:Bounds x="1060" y="185" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Partial_di" bpmnElement="Recalc_Partial">
+        <dc:Bounds x="1180" y="85" width="240" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Full_di" bpmnElement="Recalc_Full">
+        <dc:Bounds x="1180" y="285" width="240" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Join_di" bpmnElement="Recalc_Join" isMarkerVisible="true">
+        <dc:Bounds x="1480" y="185" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Check_di" bpmnElement="Recalc_Check">
+        <dc:Bounds x="1600" y="145" width="240" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_OK_di" bpmnElement="Recalc_OK" isMarkerVisible="true">
+        <dc:Bounds x="1890" y="148" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Publish_di" bpmnElement="Recalc_Publish">
+        <dc:Bounds x="2010" y="90" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Rollback_di" bpmnElement="Recalc_Rollback">
+        <dc:Bounds x="2010" y="230" width="230" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_Fail_di" bpmnElement="Recalc_Fail">
+        <dc:Bounds x="2290" y="237" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Recalc_End_di" bpmnElement="Recalc_End">
+        <dc:Bounds x="2290" y="97" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="FR_1_di" bpmnElement="FR_1">
+        <di:waypoint x="86" y="228"/>
+        <di:waypoint x="121" y="228"/>
+        <di:waypoint x="121" y="210"/>
+        <di:waypoint x="150" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_2_di" bpmnElement="FR_2">
+        <di:waypoint x="430" y="210"/>
+        <di:waypoint x="480" y="210"/>
+        <di:waypoint x="480" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_3_di" bpmnElement="FR_3">
+        <di:waypoint x="730" y="210"/>
+        <di:waypoint x="780" y="210"/>
+        <di:waypoint x="780" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_4_di" bpmnElement="FR_4">
+        <di:waypoint x="1010" y="210"/>
+        <di:waypoint x="1060" y="210"/>
+        <di:waypoint x="1060" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_5_di" bpmnElement="FR_5">
+        <di:waypoint x="1110" y="210"/>
+        <di:waypoint x="1145" y="210"/>
+        <di:waypoint x="1145" y="110"/>
+        <di:waypoint x="1180" y="110"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_6_di" bpmnElement="FR_6">
+        <di:waypoint x="1110" y="210"/>
+        <di:waypoint x="1145" y="210"/>
+        <di:waypoint x="1145" y="310"/>
+        <di:waypoint x="1180" y="310"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_7_di" bpmnElement="FR_7">
+        <di:waypoint x="1420" y="110"/>
+        <di:waypoint x="1455" y="110"/>
+        <di:waypoint x="1455" y="210"/>
+        <di:waypoint x="1480" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_8_di" bpmnElement="FR_8">
+        <di:waypoint x="1420" y="310"/>
+        <di:waypoint x="1455" y="310"/>
+        <di:waypoint x="1455" y="210"/>
+        <di:waypoint x="1480" y="210"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_9_di" bpmnElement="FR_9">
+        <di:waypoint x="1530" y="210"/>
+        <di:waypoint x="1565" y="210"/>
+        <di:waypoint x="1565" y="170"/>
+        <di:waypoint x="1600" y="170"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_10_di" bpmnElement="FR_10">
+        <di:waypoint x="1840" y="170"/>
+        <di:waypoint x="1890" y="170"/>
+        <di:waypoint x="1890" y="173"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_11_di" bpmnElement="FR_11">
+        <di:waypoint x="1940" y="173"/>
+        <di:waypoint x="1975" y="173"/>
+        <di:waypoint x="1975" y="115"/>
+        <di:waypoint x="2010" y="115"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_12_di" bpmnElement="FR_12">
+        <di:waypoint x="1940" y="173"/>
+        <di:waypoint x="1975" y="173"/>
+        <di:waypoint x="1975" y="255"/>
+        <di:waypoint x="2010" y="255"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_13_di" bpmnElement="FR_13">
+        <di:waypoint x="2240" y="115"/>
+        <di:waypoint x="2290" y="115"/>
+        <di:waypoint x="2290" y="115"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="FR_14_di" bpmnElement="FR_14">
+        <di:waypoint x="2240" y="255"/>
+        <di:waypoint x="2290" y="255"/>
+        <di:waypoint x="2290" y="255"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNShape id="Ann_Reproc_Detail_di" bpmnElement="Ann_Reproc_Detail">
+        <dc:Bounds x="760" y="365" width="560" height="78"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Assoc_Reproc_Detail_di" bpmnElement="Assoc_Reproc_Detail">
+        <di:waypoint x="915" y="365"/>
+        <di:waypoint x="895" y="235"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

@@ -1,0 +1,139 @@
+model: UrbanEdge_DFM_Golfarelli
+style: Dimensional Fact Model inspired by Golfarelli-Maio-Rizzi
+grain_policy: Cada fact tem de declarar o nivel atomico antes de interpretar medidas.
+
+shared_dimensions:
+  Tempo:
+    key: data
+    hierarchies:
+      calendario_civil: [data, mes, trimestre, ano]
+      calendario_semanal: [data, semana, ano]
+    descriptors: [chave_data, dia_mes, dia_semana, semana_mes, estacao, nome_dia, nome_mes, fim_de_semana, feriado]
+
+  Produto:
+    key: sku
+    hierarchies:
+      produto: [sku, subcategoria, categoria]
+      marca: [sku, marca, nivel_marca]
+      preco: [sku, faixa_preco]
+      hype: [sku, nivel_hype]
+      tipo: [sku, tipo_produto]
+    descriptors: [combinacao_cores, ano_lancamento, preco_retalho]
+
+  Loja:
+    key: loja
+    hierarchies:
+      geografica: [loja, cidade, regiao, pais]
+      canal: [loja, tipo_canal]
+    descriptors: [area_m2, latitude, longitude]
+
+  Sentimento:
+    key: classe_sentimento
+    hierarchies:
+      polaridade: [classe_sentimento]
+    descriptors: []
+
+  ModeloPrevisao:
+    key: nome_modelo
+    hierarchies:
+      modelo: [nome_modelo]
+      horizonte: [horizonte_dias]
+    descriptors: [periodos_sazonais, pontos_treino]
+
+facts:
+  Facto_Vendas:
+    table: iceberg.gold.facto_vendas_diarias
+    grain: data_venda x sku x loja
+    measures:
+      additive: [receita, unidades_vendidas, numero_transacoes, margem_bruta_estimada]
+      semi_additive: []
+      derived:
+        - desconto_medio
+        - preco_unitario_medio
+        - ticket_medio
+        - margem_pct_estimada
+        - pontuacao_media_sentimento
+        - total_mencoes
+        - preco_medio_revenda
+        - premium_revenda_pct_origem
+        - delta_stock_dia
+    dimensions:
+      Tempo: [data_venda]
+      Produto: [sku]
+      Loja: [loja]
+      Sentimento: [classe_sentimento]
+    note: cliente_id existe na Silver, mas a Gold facto_vendas_diarias agrega por data_venda x sku x loja.
+
+  Facto_Tendencias:
+    table: iceberg.gold.facto_tendencias_produto
+    grain: data_venda x sku x loja
+    measures:
+      additive: [receita, unidades_vendidas, numero_transacoes, total_mencoes, publicacoes_influenciadores, alcance_influenciadores, total_visualizacoes, publicacoes_com_ligacao_produto]
+      semi_additive: [stock_acumulado]
+      derived:
+        - desconto_medio
+        - ticket_medio
+        - margem_bruta_estimada
+        - margem_pct_estimada
+        - pontuacao_media_sentimento
+        - envolvimento_medio
+        - preco_medio_revenda
+        - premium_revenda_pct
+        - premium_maximo_revenda
+        - volatilidade_revenda
+        - indice_interesse_social
+        - taxa_crescimento_7d
+        - aceleracao_procura
+        - stock_critico
+        - velocidade_esgotamento
+    dimensions:
+      Tempo: [data_venda]
+      Produto: [sku]
+      Loja: [loja]
+      Sentimento: [classe_sentimento]
+
+  Facto_Stock_Diario:
+    table: iceberg.gold.facto_stock_diario
+    grain: data_stock x sku x loja
+    measures:
+      additive: [delta_stock_dia, total_entradas, total_saidas, total_devolucoes, numero_movimentos]
+      semi_additive: [stock_estimado]
+      derived: [cobertura_dias, taxa_rotacao, alerta_reabastecimento]
+    dimensions:
+      Tempo: [data_stock]
+      Produto: [sku]
+      Loja: [loja]
+
+  Facto_Social_Diario:
+    table: iceberg.gold.facto_social_produto_diario
+    grain: data_publicacao x sku
+    measures:
+      additive: [total_mencoes, total_gostos, total_visualizacoes, publicacoes_influenciadores, alcance_influenciadores, publicacoes_verificadas, publicacoes_com_ligacao_produto]
+      semi_additive: []
+      derived:
+        - pontuacao_media_sentimento
+        - envolvimento_medio
+        - taxa_envolvimento_media
+        - indice_hype
+        - indice_viralidade
+        - muito_positivo_pct
+        - positivo_pct
+        - neutro_pct
+        - negativo_pct
+        - muito_negativo_pct
+    dimensions:
+      Tempo: [data_publicacao]
+      Produto: [sku]
+      Sentimento: [classe_sentimento]
+
+  Facto_Previsoes:
+    table: iceberg.gold.facto_previsoes_procura
+    grain: data_prevista x sku x horizonte_dias
+    measures:
+      additive: []
+      semi_additive: []
+      derived: [procura_prevista, procura_prevista_min, procura_prevista_max, desvio_padrao_residuos]
+    dimensions:
+      Tempo: [data_prevista]
+      Produto: [sku]
+      ModeloPrevisao: [nome_modelo, horizonte_dias]

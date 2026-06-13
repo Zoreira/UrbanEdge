@@ -1,0 +1,9 @@
+graph DFM_conceptual {
+  graph [label="Fonte conceptual auxiliar. A apresentacao formal esta em ../svg.", labelloc=t];
+  node [shape=plaintext];
+  fact [label="FACTO_VENDAS_DIARIAS"];
+  fact -- "data_venda" [label="Tempo"];
+  fact -- "sku" [label="Produto"];
+  fact -- "loja" [label="Loja"];
+  fact -- "classe_sentimento" [label="Sentimento"];
+}

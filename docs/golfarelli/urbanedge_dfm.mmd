@@ -1,0 +1,34 @@
+flowchart LR
+  Tempo["Dim Tempo<br/>Data -> Mes -> Trimestre -> Ano<br/>Data -> Semana -> Ano<br/>Estacao/dia da semana como descritores"]
+  Produto["Dim Produto<br/>SKU -> Subcategoria -> Categoria<br/>SKU -> Marca -> Segmento/Tier<br/>SKU -> FaixaPreco / HypeTier"]
+  Loja["Dim Loja<br/>Loja -> Cidade -> Regiao -> Pais<br/>Loja -> TipoCanal"]
+  Sentimento["Dim Sentimento<br/>Classe de sentimento"]
+  Modelo["Dim Modelo Previsao<br/>Modelo / Horizonte"]
+
+  Vendas(("Facto Vendas<br/>receita, unidades_vendidas, margem"))
+  Tendencias(("Facto Tendencias<br/>indice_interesse_social, crescimento, stock_critico"))
+  Stock(("Facto Stock Diario<br/>stock_estimado, cobertura, rotacao"))
+  Social(("Facto Social Diario<br/>sentimento, alcance, viralidade"))
+  Previsoes(("Facto Previsoes<br/>procura_prevista, intervalos"))
+
+  Tempo --- Vendas
+  Produto --- Vendas
+  Loja --- Vendas
+  Sentimento --- Vendas
+
+  Tempo --- Tendencias
+  Produto --- Tendencias
+  Loja --- Tendencias
+  Sentimento --- Tendencias
+
+  Tempo --- Stock
+  Produto --- Stock
+  Loja --- Stock
+
+  Tempo --- Social
+  Produto --- Social
+  Sentimento --- Social
+
+  Tempo --- Previsoes
+  Produto --- Previsoes
+  Modelo --- Previsoes

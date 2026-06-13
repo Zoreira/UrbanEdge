@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments
+.env
+.venv/
+venv/
+env/
+
+# Logs and runtime files
+*.log
+logs/
+tmp/
+temp/
+
+# Spark / Airflow / local outputs
+/spark-warehouse/
+/metastore_db/
+derby.log
+airflow_logs/
+checkpoints/
+checkpoint/
+offsets/
+
+# Data lake / generated data
+/data/
+/lakehouse_data/
+/warehouse/
+*.parquet
+*.orc
+*.avro
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Docker local overrides
+docker-compose.override.yml
